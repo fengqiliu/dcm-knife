@@ -11,6 +11,9 @@ import io.dcmknife.core.config.SettingsStore;
 import io.dcmknife.core.diag.DiagnosisStore;
 import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.event.KnifeEvent;
+import io.dcmknife.core.mwl.MwlScp;
+import io.dcmknife.core.mwl.MwlScpOptions;
+import io.dcmknife.core.mwl.WorklistSource;
 import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
@@ -39,7 +42,7 @@ import picocli.CommandLine.Option;
 import picocli.CommandLine.ParentCommand;
 
 @Command(name = "scp", description = "模拟服务端（Storage SCP 收图、MWL SCP 提供工作列表）",
-    mixinStandardHelpOptions = true, subcommands = {ScpCommand.Store.class})
+    mixinStandardHelpOptions = true, subcommands = {ScpCommand.Store.class, ScpCommand.Mwl.class})
 public final class ScpCommand implements Callable<Integer> {
   static final String NAME = "scp";
 
@@ -49,7 +52,7 @@ public final class ScpCommand implements Callable<Integer> {
   @Override
   public Integer call() {
     return Runner.execute(context(), NAME, ctx -> {
-      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请选择 scp store");
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请选择 scp store 或 scp mwl");
     }, null);
   }
 
@@ -134,6 +137,71 @@ public final class ScpCommand implements Callable<Integer> {
       EventSink sink = ScpRunner.counting(cond,
           withFirewallCheck(baseSink(ctx), warnings, FirewallAdvisor::checkIfWindows));
       var scp = new StorageScp(opts, sink, new DiagnosisStore(ctx.paths()));
+      ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings);
+      return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
+    }
+  }
+
+  /** {@code scp mwl --init-sample} 的结果。 */
+  public record SampleResult(String dataFile, boolean created) {}
+
+  @Command(name = "mwl", description = "MWL SCP：由 JSON/CSV 数据文件提供工作列表，文件修改后自动重新加载",
+      mixinStandardHelpOptions = true)
+  public static final class Mwl implements Callable<Integer> {
+    @ParentCommand ScpCommand parent;
+    @Mixin ExitOptions exit;
+
+    @Option(names = "--aet", paramLabel = "<AE>", description = "本机 AE Title（默认取设置中的 localAet）")
+    String aet;
+
+    @Option(names = "--port", paramLabel = "<端口>", description = "监听端口（默认 11113；0 表示由系统分配）")
+    Integer port;
+
+    @Option(names = "--bind", paramLabel = "<地址>", defaultValue = "0.0.0.0", description = "监听地址（默认 0.0.0.0）")
+    String bind;
+
+    @Option(names = "--data", paramLabel = "<文件>",
+        description = "工作列表数据文件 .json 或 .csv（默认 便携目录/data/mwl/worklist.json）")
+    Path data;
+
+    @Option(names = "--init-sample", description = "在数据文件位置写入 3 条示例数据后退出（文件已存在时不覆盖）")
+    boolean initSample;
+
+    @Option(names = "--accept-calling", paramLabel = "<AE>", description = "只接受这些对方 AE，可重复")
+    List<String> acceptCalling = new ArrayList<>();
+
+    @Override
+    public Integer call() {
+      return Runner.execute(parent.context(), NAME, this::run, (r, out) -> {
+        if (r.result() instanceof SampleResult s) {
+          out.println((s.created() ? "已写入示例数据：" : "数据文件已存在，未覆盖：") + s.dataFile());
+        } else {
+          ScpTextView.summary(r, out);
+        }
+      });
+    }
+
+    private CommandResult run(CommandContext ctx) {
+      Path file = data == null ? ctx.paths().mwl().resolve("worklist.json") : data;
+      if (initSample) {
+        boolean created = !java.nio.file.Files.exists(file);
+        if (created) {
+          WorklistSource.writeSample(file);
+        }
+        return CommandResult.success(NAME, new SampleResult(file.toString(), created));
+      }
+      if (!java.nio.file.Files.isRegularFile(file)) {
+        throw new KnifeException(ErrorCode.FILE_NOT_FOUND, "工作列表数据文件 " + file)
+            .withHint("运行 dcmknife scp mwl --init-sample 生成示例数据，或用 --data 指定 .json/.csv 文件");
+      }
+      Settings settings = new SettingsStore(ctx.paths()).load();
+      var opts = new MwlScpOptions(aet == null ? settings.localAet() : aet, bind,
+          port == null ? settings.mwlScpPort() : checkPort(port), file, new HashSet<>(acceptCalling));
+      ScpExitCondition cond = exit.condition();
+      List<KnifeWarning> warnings = new CopyOnWriteArrayList<>();
+      EventSink sink = ScpRunner.counting(cond,
+          withFirewallCheck(baseSink(ctx), warnings, FirewallAdvisor::checkIfWindows));
+      var scp = new MwlScp(opts, sink, new DiagnosisStore(ctx.paths()));
       ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings);
       return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
     }

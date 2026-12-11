@@ -1,0 +1,12 @@
+<configuration>
+  <!-- 测试默认只输出 WARN 及以上；dcm4che 的 DEBUG 日志量很大，会拖慢网络和规模测试 -->
+  <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+    <target>System.err</target>
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} %-5level %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+  <root level="WARN">
+    <appender-ref ref="STDERR"/>
+  </root>
+</configuration>

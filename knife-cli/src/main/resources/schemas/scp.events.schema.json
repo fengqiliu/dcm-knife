@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "scp --format jsonl 的事件行；最后一行是 event=result 的外层结果（由 envelope 校验）",
+  "description": "scp store/mwl --format jsonl 的事件行；最后一行是 event=result 的外层结果（由 envelope 校验）",
   "type": "object",
   "required": [
     "event",
@@ -27,6 +27,9 @@
           "maximum": 65535
         },
         "dir": {
+          "type": "string"
+        },
+        "data": {
           "type": "string"
         }
       },
@@ -149,6 +152,32 @@
       "required": [
         "code",
         "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "mwl_query"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "callingAet": {
+          "type": "string"
+        },
+        "keys": {
+          "type": "object"
+        },
+        "matches": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "callingAet",
+        "keys",
+        "matches"
       ],
       "additionalProperties": false
     }

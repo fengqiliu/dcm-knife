@@ -4,6 +4,7 @@ package io.dcmknife.core.result;
 public class KnifeException extends RuntimeException {
   private final ErrorCode code;
   private final String detail;
+  private String hint;
 
   public KnifeException(ErrorCode code, String detail) {
     super(code.name() + (detail == null ? "" : ": " + detail));
@@ -16,11 +17,18 @@ public class KnifeException extends RuntimeException {
     initCause(cause);
   }
 
+  /** 用更具体的提示代替错误码的默认提示。 */
+  public KnifeException withHint(String hint) {
+    this.hint = hint;
+    return this;
+  }
+
   public ErrorCode code() {
     return code;
   }
 
   public KnifeError toError() {
-    return code.toError(detail);
+    KnifeError e = code.toError(detail);
+    return hint == null ? e : new KnifeError(e.code(), e.message(), hint);
   }
 }

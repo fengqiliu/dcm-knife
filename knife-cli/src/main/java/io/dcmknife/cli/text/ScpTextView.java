@@ -25,7 +25,10 @@ public final class ScpTextView {
       Map<String, Object> d = e.data();
       String line = switch (e.event()) {
         case "scp_started" -> "已启动：AE " + d.get("aet") + "，监听 " + d.get("host") + ":" + d.get("port")
-            + (d.containsKey("dir") ? "，收图目录 " + d.get("dir") : "") + "（Ctrl+C 停止）";
+            + (d.containsKey("dir") ? "，收图目录 " + d.get("dir") : "")
+            + (d.containsKey("data") ? "，数据文件 " + d.get("data") : "") + "（Ctrl+C 停止）";
+        case "mwl_query" -> "查询 来自 " + d.get("callingAet") + "：匹配 " + d.get("matches") + " 条，条件 "
+            + d.get("keys");
         case "file_stored" -> "收到 " + d.get("sopInstanceUid") + "  来自 " + d.get("callingAet") + "  患者 "
             + d.get("patientId") + " → " + d.get("path")
             + (Boolean.TRUE.equals(d.get("duplicate")) ? "（重复，已覆盖）" : "");

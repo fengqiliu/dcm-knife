@@ -1143,7 +1143,7 @@ git add -A && git commit -m "feat: batch store with PC planning, job log, resume
       - 响应内容：`rsp.addSelected(entry, keys)`，并补上 SpecificCharacterSet。
     - 每次查询发出事件 `mwl_query`：`{callingAet, keys: AttributesJson.toSimpleMap(keys), matches}`。
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 // MwlScpIT（用 Association.cfind 直接查询）
@@ -1164,23 +1164,23 @@ git add -A && git commit -m "feat: batch store with PC planning, job log, resume
 @Test void initSampleWritesAndExits() { h.run("scp","mwl","--init-sample","--format","json") → exit 0，并且 data/mwl/worklist.json 已存在 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am verify -Dit.test=MwlScpIT -Dtest='WorklistSourceTest,ScpMwlCommandTest'`
   预期：FAIL。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
   命令格式：`scp mwl [--aet DCMKNIFE] [--port <Settings.mwlScpPort>] [--data <file>] [--init-sample] [--accept-calling AE]...`，再加上与 `scp store` 相同的自动退出参数。
 
   如果 dcm4che 的 `Attributes.matches` 在通配符或日期区间的测试中表现不符合 DICOM 标准，就在 `mwl` 包内实现一个 `MwlMatcher`，只覆盖不达标的那部分匹配类型，其余仍沿用 `matches`。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
   运行：与 Step 2 相同。
   预期：PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add -A && git commit -m "feat: modality worklist SCP driven by JSON/CSV with hot reload"
