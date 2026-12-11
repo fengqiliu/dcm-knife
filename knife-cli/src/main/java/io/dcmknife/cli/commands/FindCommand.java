@@ -15,7 +15,6 @@ import io.dcmknife.core.scu.FindRequest;
 import io.dcmknife.core.scu.FindService;
 import io.dcmknife.core.scu.Level;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -70,14 +69,7 @@ public final class FindCommand implements Callable<Integer> {
     if (maxResults < 1 || maxResults > 100_000) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--max-results 必须在 1 到 100000 之间");
     }
-    Map<TagPath, String> parsed = new LinkedHashMap<>();
-    for (String k : keys) {
-      int eq = k.indexOf('=');
-      if (eq <= 0) {
-        throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "-k 需要写成 TAG=值，当前为 '" + k + "'");
-      }
-      parsed.put(TagPath.parse(k.substring(0, eq)), k.substring(eq + 1));
-    }
+    Map<TagPath, String> parsed = TagValueOptions.parse(keys, "-k");
     List<TagPath> returns = returnKeys.stream().map(TagPath::parse).toList();
     var node = network.resolve(ctx, target);
     try (ScuConnector connector = network.connector(ctx)) {

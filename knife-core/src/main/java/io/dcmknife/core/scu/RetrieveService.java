@@ -6,7 +6,6 @@ import io.dcmknife.core.diag.StatusExplainer;
 import io.dcmknife.core.diag.StatusInfo;
 import io.dcmknife.core.dicom.TagPath;
 import io.dcmknife.core.event.EventSink;
-import io.dcmknife.core.event.KnifeEvent;
 import io.dcmknife.core.net.AssociationFailure;
 import io.dcmknife.core.net.Connected;
 import io.dcmknife.core.net.ScuConnector;
@@ -14,11 +13,11 @@ import io.dcmknife.core.net.StorageSopClasses;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeError;
 import io.dcmknife.core.result.KnifeException;
+import io.dcmknife.core.scp.InstanceReceiver;
 import io.dcmknife.core.scp.ReceivedFileWriter;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -34,16 +33,12 @@ import org.dcm4che3.net.Status;
 import org.dcm4che3.net.pdu.AAssociateRQ;
 import org.dcm4che3.net.pdu.PresentationContext;
 import org.dcm4che3.net.service.BasicCStoreSCP;
-import org.dcm4che3.net.service.DicomServiceException;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * C-MOVE（对方向另一个 AE 发送）和 C-GET（对方在同一关联上发回 C-STORE），都使用 Study Root 模型。
  * 子操作计数取自最后一个带计数的响应。
  */
 public class RetrieveService {
-  private static final Logger LOG = LoggerFactory.getLogger(RetrieveService.class);
   private static final Pattern UID_FORMAT = Pattern.compile("[0-9]+(\\.[0-9]+)*");
 
   /**
@@ -95,7 +90,7 @@ public class RetrieveService {
     StorageSopClasses.addTo(rq, req.extraSopClasses());
     Attributes keys = buildKeys(req);
     List<String> stored = Collections.synchronizedList(new ArrayList<>());
-    connector.registerScpService(new GetStore(new ReceivedFileWriter(req.outputDir()), events, stored));
+    connector.registerScpService(new GetStore(new InstanceReceiver(new ReceivedFileWriter(req.outputDir()), events), stored));
     return run(connector, req, rq, "C-GET", stored, (as, handler) -> {
       String ts = as.getTransferSyntaxesFor(cuid).iterator().next();
       as.cget(cuid, Priority.NORMAL, keys, ts, handler);
@@ -214,46 +209,19 @@ public class RetrieveService {
 
   /** C-GET 时在同一关联上接收 C-STORE：落盘并发出 file_stored 事件。 */
   private static final class GetStore extends BasicCStoreSCP {
-    private final ReceivedFileWriter writer;
-    private final EventSink events;
+    private final InstanceReceiver receiver;
     private final List<String> stored;
 
-    GetStore(ReceivedFileWriter writer, EventSink events, List<String> stored) {
+    GetStore(InstanceReceiver receiver, List<String> stored) {
       super("*");
-      this.writer = writer;
-      this.events = events == null ? EventSink.NOOP : events;
+      this.receiver = receiver;
       this.stored = stored;
     }
 
     @Override
     protected void store(Association as, PresentationContext pc, Attributes rq, PDVInputStream data,
         Attributes rsp) throws IOException {
-      String cuid = rq.getString(Tag.AffectedSOPClassUID);
-      String iuid = rq.getString(Tag.AffectedSOPInstanceUID);
-      String ts = pc.getTransferSyntax();
-      try {
-        Attributes ds = data.readDataset(ts);
-        Attributes fmi = as.createFileMetaInformation(iuid, cuid, ts);
-        String patientId = ds.getString(Tag.PatientID);
-        var written = writer.write(fmi, ds, patientId, ds.getString(Tag.StudyInstanceUID),
-            ds.getString(Tag.SeriesInstanceUID), iuid);
-        stored.add(written.path().toString());
-        var fields = new LinkedHashMap<String, Object>();
-        fields.put("path", written.path().toString());
-        fields.put("sopClassUid", cuid);
-        fields.put("sopInstanceUid", iuid);
-        fields.put("transferSyntaxUid", ts);
-        fields.put("callingAet", as.getRemoteAET());
-        fields.put("patientId", patientId);
-        fields.put("duplicate", written.duplicate());
-        events.emit(KnifeEvent.of("file_stored", fields));
-      } catch (IOException | RuntimeException e) {
-        LOG.warn("保存 {} 失败", iuid, e);
-        StatusInfo info = StatusExplainer.explain(Status.ProcessingFailure);
-        events.emit(KnifeEvent.of("store_failed", Map.of("sopInstanceUid", iuid, "status", info.hex(),
-            "messageZh", info.messageZh())));
-        throw new DicomServiceException(Status.ProcessingFailure, e);
-      }
+      stored.add(receiver.receive(as, pc, rq, data).path().toString());
     }
   }
 }

@@ -56,7 +56,7 @@ public final class GetCommand implements Callable<Integer> {
   }
 
   private CommandResult run(CommandContext ctx) {
-    var parsed = RetrieveSupport.parseKeys(keys);
+    var parsed = TagValueOptions.parse(keys, "-k");
     var node = network.resolve(ctx, target);
     network.callingAet(ctx); // 提前校验 --calling-ae
     Path dir = (output != null ? output : ctx.paths().retrieved()).toAbsolutePath();

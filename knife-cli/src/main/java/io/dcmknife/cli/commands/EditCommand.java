@@ -9,11 +9,8 @@ import io.dcmknife.core.dicom.TagPath;
 import io.dcmknife.core.edit.EditRequest;
 import io.dcmknife.core.edit.EditService;
 import io.dcmknife.core.result.CommandResult;
-import io.dcmknife.core.result.ErrorCode;
-import io.dcmknife.core.result.KnifeException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -56,14 +53,7 @@ public final class EditCommand implements Callable<Integer> {
   }
 
   private CommandResult run(CommandContext ctx) {
-    Map<TagPath, String> parsedSets = new LinkedHashMap<>();
-    for (String s : sets) {
-      int eq = s.indexOf('=');
-      if (eq <= 0) {
-        throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--set 需要写成 TAG=值，当前为 '" + s + "'");
-      }
-      parsedSets.put(TagPath.parse(s.substring(0, eq)), s.substring(eq + 1));
-    }
+    Map<TagPath, String> parsedSets = TagValueOptions.parse(sets, "--set");
     List<TagPath> parsedDeletes = deletes.stream().map(TagPath::parse).toList();
     var request = new EditRequest(inputs, parsedSets, parsedDeletes, output, inPlace);
     return BatchResults.toResult(NAME, new EditService().run(request, ctx.events()));

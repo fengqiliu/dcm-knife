@@ -55,7 +55,7 @@ public final class MoveCommand implements Callable<Integer> {
   }
 
   private CommandResult run(CommandContext ctx) {
-    var parsed = RetrieveSupport.parseKeys(keys);
+    var parsed = TagValueOptions.parse(keys, "-k");
     var node = network.resolve(ctx, target);
     network.callingAet(ctx); // 提前校验 --calling-ae
     try (ScuConnector connector = network.connector(ctx)) {
