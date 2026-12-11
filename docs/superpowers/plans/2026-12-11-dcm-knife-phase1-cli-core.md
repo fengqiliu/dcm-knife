@@ -336,7 +336,7 @@ git commit -m "feat: portable home, settings and node management with production
     - `DumpNode` 字段：`tag "(gggg,eeee)"`、`keyword`、`vr`、`length`、`List<String> values`、`privateCreator`、`List<List<DumpNode>> items`、`String bulkData`（形如 `"<像素数据 12345 字节>"`）。
     - `DumpOptions(int maxValueLength /*默认 64*/, boolean charsetCheck)`
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 // DicomFilesTest
@@ -382,12 +382,12 @@ void sameTag(String s) { assertThat(TagPath.parse(s).leafTag()).isEqualTo(Tag.Pa
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am test -Dtest='DicomFilesTest,TagPathTest,DumpServiceTest,DumpCommandTest'`
   预期：FAIL。
 
-- [ ] **Step 3: 实现上述类型和 `dump <inputs...> [--max-value-length N] [--charset-check]` 命令**
+- [x] **Step 3: 实现上述类型和 `dump <inputs...> [--max-value-length N] [--charset-check]` 命令**
 
   三种输出格式的行为：
 
@@ -401,12 +401,12 @@ void sameTag(String s) { assertThat(TagPath.parse(s).leafTag()).isEqualTo(Tag.Pa
   - 有任何文件失败时，退出码为 1。
   - 处理过程必须是流式的：文本输出和 jsonl 输出都要逐个文件处理，不把所有结果攒在内存里再输出。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
   运行：与 Step 2 相同。
   预期：PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add -A && git commit -m "feat: dicom file probing, TagPath and dump command"

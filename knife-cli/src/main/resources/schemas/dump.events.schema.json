@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "dump --format jsonl 的事件行：每个文件一行 file 或 file_error，最后一行是 event=result 的外层结果（由 envelope 校验）",
+  "type": "object",
+  "required": ["event", "ts", "path"],
+  "properties": {
+    "event": { "enum": ["file", "file_error"] },
+    "ts": { "type": "string" },
+    "path": { "type": "string", "minLength": 1 }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "event": { "const": "file" },
+        "ts": true,
+        "path": true,
+        "fileMeta": { "type": "object" },
+        "dataset": { "type": "array" },
+        "charset": { "type": "object" }
+      },
+      "required": ["fileMeta", "dataset"],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": { "const": "file_error" },
+        "ts": true,
+        "path": true,
+        "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "message": { "type": "string", "minLength": 1 }
+      },
+      "required": ["code", "message"],
+      "additionalProperties": false
+    }
+  ]
+}

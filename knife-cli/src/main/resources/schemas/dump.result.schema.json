@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "dump 的 result：单个文件为 dumpResult；多文件 json 为 {files,total,failed}；jsonl 和 text 汇总为 {total,failed}",
+  "oneOf": [
+    { "$ref": "#/$defs/dumpResult" },
+    {
+      "type": "object",
+      "required": ["files", "total", "failed"],
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": { "oneOf": [{ "$ref": "#/$defs/dumpResult" }, { "$ref": "#/$defs/fileError" }] }
+        },
+        "total": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["total", "failed"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "dumpResult": {
+      "type": "object",
+      "required": ["path", "fileMeta", "dataset"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "fileMeta": { "$ref": "#/$defs/fileMeta" },
+        "dataset": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+        "charset": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "fileMeta": {
+      "type": "object",
+      "properties": {
+        "transferSyntaxUid": { "type": "string" },
+        "transferSyntaxName": { "type": "string" },
+        "mediaStorageSopClassUid": { "type": "string" },
+        "implementationClassUid": { "type": "string" },
+        "implementationVersionName": { "type": "string" },
+        "sourceAet": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "node": {
+      "type": "object",
+      "required": ["tag", "vr", "length", "values"],
+      "properties": {
+        "tag": { "type": "string", "pattern": "^\\([0-9A-F]{4},[0-9A-F]{4}\\)$" },
+        "keyword": { "type": "string" },
+        "vr": { "type": "string", "pattern": "^[A-Z]{2}$" },
+        "length": { "type": "integer", "minimum": -1 },
+        "values": { "type": "array", "items": { "type": "string" } },
+        "privateCreator": { "type": "string" },
+        "items": { "type": "array", "items": { "type": "array", "items": { "$ref": "#/$defs/node" } } },
+        "bulkData": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "fileError": {
+      "type": "object",
+      "required": ["path", "code", "message"],
+      "properties": {
+        "path": { "type": "string" },
+        "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "message": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}
