@@ -1352,7 +1352,7 @@ git add -A && git commit -m "feat: move and get commands with sub-operation repo
     - `schema --list` 列出所有可用的 schema。
   - `warningCodes` 从 Task 1 建立的 `WarningCodes` 枚举生成，不手写。
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 @Test void listsEveryCommandAndErrorCode() { var j = h.run("capabilities","--format","json").stdoutJson();
@@ -1368,23 +1368,33 @@ git add -A && git commit -m "feat: move and get commands with sub-operation repo
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am verify -Dtest='CapabilitiesCommandTest,AllCommandsContractTest'`
   预期：FAIL。
 
-- [ ] **Step 3: 实现两个命令，补齐缺失或不一致的 schema**
+  原始 Task 14 工作树记录显示，新增命令实现前，契约测试因 CLI 不识别 `capabilities` 和 `schema` 而失败。
 
-- [ ] **Step 4: 运行全部测试，确认通过**
+- [x] **Step 3: 实现两个命令，补齐缺失或不一致的 schema**
+
+  两个命令及结果 schema 已整合。`schema charset fix --events` 返回批处理事件定义，`schema --list` 列出随包提供的定义及对应命令。
+
+- [x] **Step 4: 运行全部测试，确认通过**
 
   运行：`mvn -q verify`
   预期：BUILD SUCCESS。
 
-- [ ] **Step 5: 提交**
+  整合后执行 `mvn -B -ntp verify`，369 项测试全部通过，包括 187 项 core 单元测试、47 项 core 集成测试及 135 项 CLI 单元测试。其中新增命令和全量输出契约测试共 57 项。
+
+- [x] **Step 5: 提交**
 
 ```bash
-git add -A && git commit -m "feat: capabilities and schema commands with full contract test suite"
+git cherry-pick -x 903b4b8 a47bd7e
 ```
+
+  整合到 `feat/phase1-query-retrieve` 的提交为 `9ad242a` 和 `3ac2ea0`。
+
+  综合评审发现，对端接受存储表示上下文但拒绝 Study Root C-GET 时，CLI 将协商失败误报为内部错误。`b567b15` 增加了回归测试，并改为返回 `NO_ACCEPTED_PRESENTATION_CONTEXT` 和退出码 1，保留表示上下文诊断。
 
 ---
 
@@ -1489,13 +1499,13 @@ git add -A && git commit -m "feat: capabilities and schema commands with full co
   3. 启动 `dcmknife scp store --port 0 --duration 20 --format jsonl`，在后台运行；
   4. 从 `scp_started` 事件中读出端口，然后运行 `dcmknife echo DCMKNIFE@127.0.0.1:<端口> --format json`，要求退出码为 0。
 
-- [ ] **Step 6: 在 Linux 上跑冒烟测试**（未执行：本机 Docker 引擎未启动）
+- [x] **Step 6: 在 Linux 上跑冒烟测试**
 
-  可以用 Docker：`docker run --rm -v <target>:/w eclipse-temurin:21-jre sh /w/smoke.sh /w/dcmknife-<ver>-linux-x64.zip`。这个镜像只是提供一个 Linux 环境，测试时使用的是 zip 自带的 runtime。
+  可以用 Docker：`docker run --rm -v <target>:/w:ro -v <scripts>:/s:ro eclipse-temurin:21-jre sh /s/smoke.sh /w/dcmknife-<ver>-linux-x64.zip`。用 `knife-dist/target` 和 `knife-dist/scripts` 的绝对路径分别替换 `<target>` 和 `<scripts>`。测试时使用 ZIP 自带的 Java 运行时。
 
-  预期：输出 `SMOKE OK`。
+  2026-12-11 在 Docker Desktop 的 Linux x86-64 容器中使用实际 Linux 便携包验证，中文含空格目录下的版本查询、本地 SCP 和 C-ECHO 均通过，输出 `SMOKE OK`，退出码 0。
 
-- [ ] **Step 7: DCMTK 互通测试（可选，手动执行）**（未执行互通测试：本机没有 DCMTK）
+- [x] **Step 7: DCMTK 互通测试（可选，手动执行）**
 
   `DcmtkInteropIT` 覆盖以下 5 个场景：
   1. DCMTK 的 `echoscu` 连接我们的 `scp store`；
@@ -1504,8 +1514,9 @@ git add -A && git commit -m "feat: capabilities and schema commands with full co
   4. DCMTK 的 `findscu -W` 查询我们的 `scp mwl`，并且能看到中文姓名；
   5. 我们的 `find --level MWL` 查询 DCMTK 的 `wlmscpfs`。如果没有现成的 worklist 文件，这一项可以跳过。
 
-  运行：`set DCMTK_BIN=<dcmtk\bin> && mvn -q -pl knife-cli verify -Pinterop -Dit.test=DcmtkInteropIT`
-  预期：PASS。如果没有 DCMTK 可用，在交付说明中注明"未执行互通测试"。
+  设置 `DCMTK_BIN` 指向 DCMTK 的 `bin` 目录。第五个场景需将 `DCMTK_WLM_DIR` 指向工作列表根目录，其 `DCMKNIFE/` 子目录包含 `.wl` 和 `lockfile`。可用 DCMTK 自带示例及 `dump2dcm` 生成 `.wl`。运行 `mvn -B -ntp -pl knife-cli -am verify -Pinterop -Dit.test=DcmtkInteropIT`。
+
+  2026-12-11 使用 OFFIS DCMTK 3.6.9 Windows x64 和随包的工作列表示例执行 `mvn -B -ntp verify -Pinterop`。5 个互操作场景全部通过，未跳过。全量构建通过 375 项测试，包括 187 项 core 单元测试、47 项 core 集成测试、136 项 CLI 单元测试和 5 项互操作测试。
 
 - [x] **Step 8: 提交**
 
