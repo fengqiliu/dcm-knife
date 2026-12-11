@@ -1,0 +1,111 @@
+package io.dcmknife.testing;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.ServerSocket;
+import java.security.GeneralSecurityException;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import org.dcm4che3.net.ApplicationEntity;
+import org.dcm4che3.net.Association;
+import org.dcm4che3.net.AssociationHandler;
+import org.dcm4che3.net.Connection;
+import org.dcm4che3.net.Device;
+import org.dcm4che3.net.TransferCapability;
+import org.dcm4che3.net.pdu.AAssociateAC;
+import org.dcm4che3.net.pdu.AAssociateRJ;
+import org.dcm4che3.net.pdu.AAssociateRQ;
+import org.dcm4che3.net.pdu.UserIdentityAC;
+import org.dcm4che3.net.service.BasicCEchoSCP;
+import org.dcm4che3.net.service.DicomService;
+import org.dcm4che3.net.service.DicomServiceRegistry;
+
+/** 测试用的进程内 SCP，绑定在 127.0.0.1 的空闲端口上，接受任意 SOP 类和传输语法。 */
+public final class TestScp implements AutoCloseable {
+  private final Device device = new Device("test-scp");
+  private final ApplicationEntity ae;
+  private final Connection conn = new Connection();
+  private final DicomServiceRegistry registry = new DicomServiceRegistry();
+  private final ExecutorService executor = Executors.newCachedThreadPool();
+  private final ScheduledExecutorService scheduled = Executors.newSingleThreadScheduledExecutor();
+  private final Set<String> rejectedCallingAes = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  private TestScp(String aet) {
+    ae = new ApplicationEntity(aet);
+    ae.setAssociationAcceptor(true);
+    ae.addTransferCapability(new TransferCapability(null, "*", TransferCapability.Role.SCP, "*"));
+    conn.setHostname("127.0.0.1");
+    conn.setPort(freePort());
+    device.addConnection(conn);
+    device.addApplicationEntity(ae);
+    ae.addConnection(conn);
+    device.setDimseRQHandler(registry);
+    device.setExecutor(executor);
+    device.setScheduledExecutor(scheduled);
+    device.setAssociationHandler(new AssociationHandler() {
+      @Override
+      protected AAssociateAC makeAAssociateAC(Association as, AAssociateRQ rq, UserIdentityAC uid)
+          throws IOException {
+        if (rejectedCallingAes.contains(rq.getCallingAET())) {
+          throw new AAssociateRJ(AAssociateRJ.RESULT_REJECTED_PERMANENT,
+              AAssociateRJ.SOURCE_SERVICE_USER, AAssociateRJ.REASON_CALLING_AET_NOT_RECOGNIZED);
+        }
+        return super.makeAAssociateAC(as, rq, uid);
+      }
+    });
+  }
+
+  public static TestScp start(String aet) {
+    var scp = new TestScp(aet);
+    try {
+      scp.device.bindConnections();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException(e);
+    }
+    return scp;
+  }
+
+  public TestScp withEcho() {
+    registry.addDicomService(new BasicCEchoSCP());
+    return this;
+  }
+
+  public TestScp withService(DicomService service) {
+    registry.addDicomService(service);
+    return this;
+  }
+
+  public TestScp rejectCallingAe(String... aets) {
+    rejectedCallingAes.addAll(Set.of(aets));
+    return this;
+  }
+
+  public int port() {
+    return conn.getPort();
+  }
+
+  public String aet() {
+    return ae.getAETitle();
+  }
+
+  /** 找一个当前没人监听的本机端口。 */
+  public static int freePort() {
+    try (var s = new ServerSocket(0)) {
+      s.setReuseAddress(true);
+      return s.getLocalPort();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  @Override
+  public void close() {
+    device.unbindConnections();
+    executor.shutdownNow();
+    scheduled.shutdownNow();
+  }
+}

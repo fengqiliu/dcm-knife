@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "echo 的 result；外层 diagnosis 为关联诊断报告",
+  "type": "object",
+  "required": [
+    "aet",
+    "host",
+    "port",
+    "callingAet"
+  ],
+  "properties": {
+    "node": {
+      "type": "string"
+    },
+    "aet": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16
+    },
+    "host": {
+      "type": "string",
+      "minLength": 1
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "callingAet": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16
+    },
+    "status": {
+      "$ref": "#/$defs/status"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "status": {
+      "type": "object",
+      "required": [
+        "hex",
+        "category",
+        "messageZh",
+        "hintZh"
+      ],
+      "properties": {
+        "hex": {
+          "type": "string",
+          "pattern": "^0x[0-9A-F]{4}$"
+        },
+        "category": {
+          "enum": [
+            "SUCCESS",
+            "PENDING",
+            "CANCEL",
+            "WARNING",
+            "FAILURE"
+          ]
+        },
+        "messageZh": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hintZh": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

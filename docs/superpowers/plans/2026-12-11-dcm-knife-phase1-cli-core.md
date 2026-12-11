@@ -824,7 +824,7 @@ git add -A && git commit -m "feat: association diagnosis model, error classifica
     - 实现 `AutoCloseable`，绑定在 `127.0.0.1` 的空闲端口上。
   - `NetworkOptions`：picocli mixin，提供 `--calling-ae`、`--connect-timeout <秒>`、`--response-timeout <秒>`。
 
-- [ ] **Step 1: 编写失败的集成测试**
+- [x] **Step 1: 编写失败的集成测试**
 
 ```java
 @Test void echoOk() { try (var scp = TestScp.start("ECHOSCP").withEcho(); var c = connector()) {
@@ -844,23 +844,23 @@ git add -A && git commit -m "feat: association diagnosis model, error classifica
   assertThat(r.exitCode()).isEqualTo(1); assertThat(r.stdout()).contains("AE Title").contains("建议"); }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am verify -Dit.test=EchoServiceIT -Dtest=EchoCommandTest`
   预期：FAIL。
 
   需要在 failsafe 插件中配置 `*IT` 测试，并在根 pom 中启用。
 
-- [ ] **Step 3: 实现上述类型和 `echo <node>` 命令**
+- [x] **Step 3: 实现上述类型和 `echo <node>` 命令**
   - C-ECHO 只提议一个 PC：Verification SOP 类，传输语法为隐式小端。
   - 输出的外层 JSON 中，`diagnosis` 字段填 AssociationReport。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
   运行：与 Step 2 相同。
   预期：PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add -A && git commit -m "feat: SCU connector with diagnosis capture and echo command"

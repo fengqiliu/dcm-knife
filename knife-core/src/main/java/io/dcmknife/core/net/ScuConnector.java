@@ -1,0 +1,145 @@
+package io.dcmknife.core.net;
+
+import io.dcmknife.core.config.Node;
+import io.dcmknife.core.diag.AssociationReport;
+import io.dcmknife.core.diag.AssociationReport.Endpoint;
+import io.dcmknife.core.diag.DiagnosisStore;
+import io.dcmknife.core.diag.PduLogCapture;
+import io.dcmknife.core.diag.ReportBuilder;
+import io.dcmknife.core.result.ErrorCode;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import org.dcm4che3.net.ApplicationEntity;
+import org.dcm4che3.net.Association;
+import org.dcm4che3.net.Connection;
+import org.dcm4che3.net.Device;
+import org.dcm4che3.net.pdu.AAssociateRQ;
+import org.dcm4che3.net.pdu.PresentationContext;
+import org.dcm4che3.net.service.DicomService;
+import org.dcm4che3.net.service.DicomServiceRegistry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * 发起关联的一端。每个 connector 有自己的 {@code Device("dcmknife-scu")}；建立关联时同步生成诊断报告。
+ *
+ * <p>dcm4che 不单独暴露 TCP 连接完成的时刻，所以报告中的 connectMs 为空，negotiateMs 包含建立 TCP 连接的时间。
+ */
+public final class ScuConnector implements AutoCloseable {
+  private static final Logger LOG = LoggerFactory.getLogger(ScuConnector.class);
+
+  private final String callingAet;
+  private final boolean verbose;
+  private final DiagnosisStore store;
+  private final Device device = new Device("dcmknife-scu");
+  private final ApplicationEntity ae;
+  private final Connection local = new Connection();
+  private final ExecutorService executor = Executors.newCachedThreadPool(r -> {
+    Thread t = new Thread(r, "dcmknife-scu");
+    t.setDaemon(true);
+    return t;
+  });
+  private final ScheduledExecutorService scheduled = Executors.newSingleThreadScheduledExecutor(r -> {
+    Thread t = new Thread(r, "dcmknife-scu-timer");
+    t.setDaemon(true);
+    return t;
+  });
+  private DicomServiceRegistry registry;
+
+  public ScuConnector(String callingAet, Timeouts t, boolean verbose, DiagnosisStore store) {
+    this.callingAet = callingAet;
+    this.verbose = verbose;
+    this.store = store;
+    ae = new ApplicationEntity(callingAet);
+    ae.setAssociationInitiator(true);
+    local.setConnectTimeout(t.connectMs());
+    local.setAcceptTimeout(t.associateMs());
+    local.setResponseTimeout(t.responseMs());
+    local.setRetrieveTimeout(t.retrieveMs());
+    local.setReleaseTimeout(t.releaseMs());
+    device.addConnection(local);
+    device.addApplicationEntity(ae);
+    ae.addConnection(local);
+    device.setExecutor(executor);
+    device.setScheduledExecutor(scheduled);
+  }
+
+  public String callingAet() {
+    return callingAet;
+  }
+
+  public ApplicationEntity applicationEntity() {
+    return ae;
+  }
+
+  /** 在本端关联上提供服务，例如 C-GET 时接收对方发来的 C-STORE。 */
+  public synchronized void registerScpService(DicomService service) {
+    if (registry == null) {
+      registry = new DicomServiceRegistry();
+      device.setDimseRQHandler(registry);
+    }
+    registry.addDicomService(service);
+  }
+
+  /**
+   * 建立关联。失败时（连接失败、被拒、没有任何表示上下文被接受）保存诊断报告并抛出 {@link AssociationFailure}。
+   */
+  public Connected connect(Node remote, AAssociateRQ rq) throws AssociationFailure {
+    rq.setCallingAET(callingAet);
+    rq.setCalledAET(remote.aet());
+    ReportBuilder report = ReportBuilder.outbound(new Endpoint(callingAet, null, null),
+        new Endpoint(remote.aet(), remote.host(), remote.port()), rq);
+    PduLogCapture capture = verbose ? PduLogCapture.start(callingAet + "->" + remote.aet() + "(") : null;
+    Connection remoteConn = new Connection();
+    remoteConn.setHostname(remote.host());
+    remoteConn.setPort(remote.port());
+    Association as;
+    try {
+      as = ae.connect(local, remoteConn, rq);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw fail(report, capture, e);
+    } catch (Exception e) {
+      throw fail(report, capture, e);
+    }
+    report.negotiated(as.getAAssociateAC());
+    boolean anyAccepted = as.getAAssociateAC().getPresentationContexts().stream()
+        .anyMatch(PresentationContext::isAccepted);
+    if (!anyAccepted) {
+      var error = ErrorCode.NO_ACCEPTED_PRESENTATION_CONTEXT.toError(null);
+      report.failed(error);
+      var connected = new Connected(as, report, capture, store);
+      AssociationReport finished = connected.finish();
+      throw new AssociationFailure(finished, error, null);
+    }
+    return new Connected(as, report, capture, store);
+  }
+
+  private AssociationFailure fail(ReportBuilder report, PduLogCapture capture, Exception e) {
+    report.failed(e);
+    AssociationReport finished = finishReport(report, capture, store);
+    return new AssociationFailure(finished, report.error(), e);
+  }
+
+  static AssociationReport finishReport(ReportBuilder report, PduLogCapture capture, DiagnosisStore store) {
+    if (capture != null) {
+      report.pduLog(capture.stop());
+    }
+    AssociationReport built = report.build();
+    if (store != null) {
+      try {
+        store.save(built);
+      } catch (RuntimeException e) {
+        LOG.warn("保存诊断报告失败：{}", e.getMessage());
+      }
+    }
+    return built;
+  }
+
+  @Override
+  public void close() {
+    executor.shutdownNow();
+    scheduled.shutdownNow();
+  }
+}
