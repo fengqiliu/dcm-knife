@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "get --format jsonl 的事件行；最后一行是 event=result 的外层结果（由 envelope 校验）",
+  "type": "object",
+  "required": [
+    "event",
+    "ts"
+  ],
+  "oneOf": [
+    {
+      "properties": {
+        "event": {
+          "const": "file_stored"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sopClassUid": {
+          "type": "string"
+        },
+        "sopInstanceUid": {
+          "type": "string"
+        },
+        "transferSyntaxUid": {
+          "type": "string"
+        },
+        "callingAet": {
+          "type": "string"
+        },
+        "patientId": {
+          "type": "string"
+        },
+        "duplicate": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "sopClassUid",
+        "sopInstanceUid",
+        "transferSyntaxUid",
+        "callingAet",
+        "duplicate"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "store_failed"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "sopInstanceUid": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "pattern": "^0x[0-9A-F]{4}$"
+        },
+        "messageZh": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "messageZh"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

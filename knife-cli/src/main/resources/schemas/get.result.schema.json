@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "get 的 result；外层 diagnosis 为关联诊断报告",
+  "type": "object",
+  "required": [
+    "operation",
+    "level",
+    "completed",
+    "failed",
+    "warning",
+    "remaining",
+    "failedSopInstanceUids",
+    "outputDir",
+    "storedFiles"
+  ],
+  "properties": {
+    "operation": {
+      "const": "get"
+    },
+    "level": {
+      "enum": [
+        "STUDY",
+        "SERIES",
+        "IMAGE"
+      ]
+    },
+    "completed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "failed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "warning": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "remaining": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "finalStatus": {
+      "$ref": "#/$defs/status"
+    },
+    "failedSopInstanceUids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9.]+$"
+      }
+    },
+    "outputDir": {
+      "type": "string",
+      "minLength": 1
+    },
+    "storedFiles": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "status": {
+      "type": "object",
+      "required": [
+        "hex",
+        "category",
+        "messageZh",
+        "hintZh"
+      ],
+      "properties": {
+        "hex": {
+          "type": "string",
+          "pattern": "^0x[0-9A-F]{4}$"
+        },
+        "category": {
+          "enum": [
+            "SUCCESS",
+            "PENDING",
+            "CANCEL",
+            "WARNING",
+            "FAILURE"
+          ]
+        },
+        "messageZh": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hintZh": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
