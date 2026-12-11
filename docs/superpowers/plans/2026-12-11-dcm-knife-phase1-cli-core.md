@@ -1221,7 +1221,7 @@ git add -A && git commit -m "feat: modality worklist SCP driven by JSON/CSV with
   - **MWL 键的自动归位**：MWL 查询时，如果 `-k` 指定的键属于 SPS 项目，自动放进 `ScheduledProcedureStepSequence[0]`，不需要用户写完整路径。这类键包括 Modality、ScheduledStationAETitle、ScheduledProcedureStepStartDate、ScheduledProcedureStepStartTime、ScheduledProcedureStepID、ScheduledPerformingPhysicianName。
   - **字符集**：只要有任何一个键值含非 ASCII 字符，就在查询中加上 `SpecificCharacterSet=ISO_IR 192`。
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 @Test void mwlByModalityShortcut() { /* MwlScp 加载示例数据；keys: Modality=CT → count==2；matches[0] 中含 ScheduledProcedureStepSequence[0].Modality=="CT" */ }
@@ -1234,22 +1234,22 @@ git add -A && git commit -m "feat: modality worklist SCP driven by JSON/CSV with
 @Test void textTableShowsChinese() { … contains("张三") }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am verify -Dit.test=FindServiceIT -Dtest=FindCommandTest`
   预期：FAIL。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
   - 命令格式：`find <node> --level <L> [-k KEY=VAL]... [-r KEY]... [--model study-root|patient-root] [--max-results N]`。
   - 收到第 maxResults 条结果后，调用 `DimseRSPHandler.cancel(as)` 发送 C-CANCEL，并把 `truncated` 设为 true。
   - text 模式下，按返回键输出列对齐的表格。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
   运行：与 Step 2 相同。
   预期：PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add -A && git commit -m "feat: find command (patient/study/series/image/MWL) with key shortcuts and cancel"

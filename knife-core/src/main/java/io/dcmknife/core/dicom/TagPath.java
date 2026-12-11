@@ -80,6 +80,11 @@ public final class TagPath {
     return segments.getLast().tag();
   }
 
+  /** 是否只有一段（不在序列里）。 */
+  public boolean isTopLevel() {
+    return segments.size() == 1;
+  }
+
   /** 显式指定的 VR，没有时为 null。 */
   public VR vr() {
     return vr;

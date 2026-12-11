@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "find 的 result；外层 diagnosis 为关联诊断报告",
+  "type": "object",
+  "required": [
+    "level",
+    "sopClassUid",
+    "count",
+    "truncated",
+    "matches"
+  ],
+  "properties": {
+    "level": {
+      "enum": [
+        "PATIENT",
+        "STUDY",
+        "SERIES",
+        "IMAGE",
+        "MWL"
+      ]
+    },
+    "sopClassUid": {
+      "type": "string",
+      "pattern": "^[0-9.]+$"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "matches": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/dataset"
+      }
+    },
+    "finalStatus": {
+      "$ref": "#/$defs/status"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "status": {
+      "type": "object",
+      "required": [
+        "hex",
+        "category",
+        "messageZh",
+        "hintZh"
+      ],
+      "properties": {
+        "hex": {
+          "type": "string",
+          "pattern": "^0x[0-9A-F]{4}$"
+        },
+        "category": {
+          "enum": [
+            "SUCCESS",
+            "PENDING",
+            "CANCEL",
+            "WARNING",
+            "FAILURE"
+          ]
+        },
+        "messageZh": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hintZh": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "dataset": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/dataset"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
