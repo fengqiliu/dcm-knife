@@ -92,8 +92,12 @@ public class RetrieveService {
     List<String> stored = Collections.synchronizedList(new ArrayList<>());
     connector.registerScpService(new GetStore(new InstanceReceiver(new ReceivedFileWriter(req.outputDir()), events), stored));
     return run(connector, req, rq, "C-GET", stored, (as, handler) -> {
-      String ts = as.getTransferSyntaxesFor(cuid).iterator().next();
-      as.cget(cuid, Priority.NORMAL, keys, ts, handler);
+      var syntaxes = as.getTransferSyntaxesFor(cuid);
+      if (syntaxes.isEmpty()) {
+        throw new KnifeException(ErrorCode.NO_ACCEPTED_PRESENTATION_CONTEXT, "对方未接受 Study Root C-GET 表示上下文")
+            .withHint("查看诊断报告的表示上下文，确认对端启用了 Study Root C-GET 及兼容的传输语法");
+      }
+      as.cget(cuid, Priority.NORMAL, keys, syntaxes.iterator().next(), handler);
     });
   }
 

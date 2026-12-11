@@ -7,6 +7,7 @@ import io.dcmknife.core.scp.StorageScp;
 import io.dcmknife.core.scp.StorageScpOptions;
 import io.dcmknife.testing.TestDicom;
 import io.dcmknife.testing.TestRetrieveScp;
+import io.dcmknife.testing.TestScp;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,7 +17,9 @@ import java.util.Set;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.dcm4che3.data.Tag;
+import org.dcm4che3.data.UID;
 import org.dcm4che3.data.VR;
+import org.dcm4che3.net.TransferCapability;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -85,6 +88,30 @@ class RetrieveCommandTest {
     assertThat(get.stdoutJson().at("/result/completed").asInt()).isEqualTo(3);
     assertThat(get.stdoutJson().at("/result/storedFiles").size()).isEqualTo(3);
     assertThat(count(out)).isEqualTo(3);
+  }
+
+  @Test
+  void getReportsRejectedQueryRetrieveContextWhenStorageWasAccepted() {
+    var storage = new TransferCapability(null, UID.CTImageStorage, TransferCapability.Role.SCU,
+        UID.ImplicitVRLittleEndian);
+    try (var peer = TestScp.start("PACS", storage)) {
+      var run = CliHarness.run("get", "PACS@127.0.0.1:" + peer.port(), "--level", "STUDY", "-k",
+          "StudyInstanceUID=1.2.3.4", "--format", "json");
+      var response = run.stdoutJson();
+      ContractAssertions.assertValid("get", response);
+      assertThat(response.at("/diagnosis/presentationContexts")).anySatisfy(pc -> {
+        assertThat(pc.path("abstractSyntax").asText()).isEqualTo(UID.CTImageStorage);
+        assertThat(pc.path("result").asText()).isEqualTo("ACCEPTED");
+      }).anySatisfy(pc -> {
+        assertThat(pc.path("abstractSyntax").asText()).isEqualTo(UID.StudyRootQueryRetrieveInformationModelGet);
+        assertThat(pc.path("result").asText()).isEqualTo("ABSTRACT_SYNTAX_NOT_SUPPORTED");
+      });
+      assertThat(run.exitCode()).as("C-GET error: %s", response.path("error")).isEqualTo(1);
+      assertThat(response.at("/error/code").asText()).isEqualTo("NO_ACCEPTED_PRESENTATION_CONTEXT");
+      assertThat(response.at("/error/hint").asText()).contains("Study Root", "C-GET");
+      assertThat(response.at("/diagnosis/error/code")).isEqualTo(response.at("/error/code"));
+      assertThat(response.at("/result/storedFiles").size()).isZero();
+    }
   }
 
   @Test

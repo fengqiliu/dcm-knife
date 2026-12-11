@@ -32,10 +32,12 @@ public final class TestScp implements AutoCloseable {
   private final ScheduledExecutorService scheduled = Executors.newSingleThreadScheduledExecutor();
   private final Set<String> rejectedCallingAes = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-  private TestScp(String aet) {
+  private TestScp(String aet, TransferCapability... capabilities) {
     ae = new ApplicationEntity(aet);
     ae.setAssociationAcceptor(true);
-    ae.addTransferCapability(new TransferCapability(null, "*", TransferCapability.Role.SCP, "*"));
+    for (TransferCapability capability : capabilities) {
+      ae.addTransferCapability(capability);
+    }
     conn.setHostname("127.0.0.1");
     conn.setPort(freePort());
     device.addConnection(conn);
@@ -58,7 +60,11 @@ public final class TestScp implements AutoCloseable {
   }
 
   public static TestScp start(String aet) {
-    var scp = new TestScp(aet);
+    return start(aet, new TransferCapability(null, "*", TransferCapability.Role.SCP, "*"));
+  }
+
+  public static TestScp start(String aet, TransferCapability... capabilities) {
+    var scp = new TestScp(aet, capabilities);
     try {
       scp.device.bindConnections();
     } catch (IOException e) {
