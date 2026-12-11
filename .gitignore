@@ -1,0 +1,28 @@
+# Build
+target/
+*.class
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Runtime data (portable home in dev)
+.dcmknife/
+/config/
+/data/
+/logs/
+
+# Downloaded JDKs for jlink
+knife-dist/jdks/
+
+# Node (phase 2 UI)
+node_modules/
+dist/
