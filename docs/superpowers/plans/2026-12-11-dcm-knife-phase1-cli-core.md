@@ -619,7 +619,7 @@ git add -A && git commit -m "feat: edit command with output-dir/in-place+bak and
     - 输出为 CSV，带 UTF-8 BOM，方便 Excel 正确打开中文；表头为 `field,original,replacement`；
     - 默认位置：`data/anon/<yyyyMMdd-HHmmss>-mapping.csv`。
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 @Test void consistentUidRemapKeepsHierarchy(@TempDir Path d) {
@@ -647,12 +647,12 @@ git add -A && git commit -m "feat: edit command with output-dir/in-place+bak and
   assertThat(r.stdoutJson().at("/warnings/0/code").asText()).isEqualTo("MAPPING_CONTAINS_PHI"); ContractAssertions.assertValid("anon", r.stdoutJson()); }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am test -Dtest='AnonServiceTest,AnonCommandTest'`
   预期：FAIL。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
   每个文件按以下步骤处理：
   1. 记录原始值：PatientName、PatientID、AccessionNumber、Study/Series/SOP 三级 Instance UID。如果开了 `keepPrivate`，同时备份私有 tag。
@@ -667,12 +667,12 @@ git add -A && git commit -m "feat: edit command with output-dir/in-place+bak and
   - 新增错误码 `SKIPPED_DICOMDIR(1)`。
   - 新增警告码 `MAPPING_CONTAINS_PHI`，message 为"映射表含原始患者信息，请妥善保管，不要随脱敏数据一起外发"。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
   运行：与 Step 2 相同。
   预期：PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add -A && git commit -m "feat: anon command (PS3.15 basic profile, consistent UID remap, mapping CSV)"

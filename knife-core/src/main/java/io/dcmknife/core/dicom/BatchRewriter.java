@@ -42,6 +42,12 @@ public final class BatchRewriter {
     Attributes apply(Attributes dataset);
   }
 
+  /** 根据变换后的数据集决定输出路径（仅输出到目录时使用）；默认保留相对路径。 */
+  @FunctionalInterface
+  public interface OutputNamer {
+    Path outputFor(Path outputDir, Path relativeDefault, Attributes result);
+  }
+
   /** 输入和输出方式：{@code outputDir} 与 {@code inPlace} 必须二选一。 */
   public record Target(List<Path> inputs, Path outputDir, boolean inPlace) {
     public Target {
@@ -59,6 +65,11 @@ public final class BatchRewriter {
   private BatchRewriter() {}
 
   public static BatchSummary run(Target target, Transform transform, EventSink events) {
+    return run(target, transform, (dir, rel, result) -> dir.resolve(rel), events);
+  }
+
+  public static BatchSummary run(Target target, Transform transform, OutputNamer namer,
+      EventSink events) {
     checkOutputOutsideInputs(target);
     long total;
     try (Stream<Path> files = DicomFiles.walk(target.inputs())) {
@@ -69,9 +80,8 @@ public final class BatchRewriter {
       boolean rootIsDir = Files.isDirectory(root);
       try (Stream<Path> files = DicomFiles.walk(List.of(root))) {
         for (Path file : (Iterable<Path>) files::iterator) {
-          Path output = target.inPlace() ? file
-              : target.outputDir().resolve(rootIsDir ? root.relativize(file) : file.getFileName());
-          processOne(file, output, target.inPlace(), transform, events, collector);
+          Path relative = rootIsDir ? root.relativize(file) : file.getFileName();
+          processOne(file, target, relative, transform, namer, events, collector);
           if (collector.done() % PROGRESS_EVERY == 0) {
             progress(events, collector, total);
           }
@@ -84,8 +94,9 @@ public final class BatchRewriter {
     return collector.build();
   }
 
-  private static void processOne(Path file, Path output, boolean inPlace, Transform transform,
-      EventSink events, BatchSummary.Collector collector) {
+  private static void processOne(Path file, Target target, Path relative, Transform transform,
+      OutputNamer namer, EventSink events, BatchSummary.Collector collector) {
+    boolean inPlace = target.inPlace();
     DicomFileInfo info = DicomFiles.probe(file);
     if (!info.dicom()) {
       skip(events, collector, file, ErrorCode.NOT_DICOM, info.notDicomReason());
@@ -107,6 +118,7 @@ public final class BatchRewriter {
             : fmi.getString(Tag.TransferSyntaxUID, dis.getTransferSyntax());
       }
       Attributes result = transform.apply(dataset);
+      Path output = inPlace ? file : namer.outputFor(target.outputDir(), relative, result);
       Attributes newFmi = result.createFileMetaInformation(ts == null ? UID.ExplicitVRLittleEndian : ts);
       if (fmi != null && fmi.containsValue(Tag.SourceApplicationEntityTitle)) {
         newFmi.setString(Tag.SourceApplicationEntityTitle, VR.AE,
