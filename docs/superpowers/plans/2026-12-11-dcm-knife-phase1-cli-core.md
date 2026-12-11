@@ -750,7 +750,7 @@ git add -A && git commit -m "feat: anon command (PS3.15 basic profile, consisten
 
     对 Wireshark 的提示只在 `ASSOC_ABORTED` 和 `PEER_CLOSED` 两种情况下输出，文字为："如需原始字节，请用 Wireshark 抓包，过滤器 `tcp.port==<端口>`，协议选 DICOM"。
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 @Test void calledAeRejected() { var e = RejectExplainer.explain(new AAssociateRJ(1, 1, AAssociateRJ.REASON_CALLED_AET_NOT_RECOGNIZED));
@@ -766,21 +766,21 @@ git add -A && git commit -m "feat: anon command (PS3.15 basic profile, consisten
 @Test void storeWritesDatedJson(@TempDir Path t) { … assertThat(path.getParent().getFileName().toString()).matches("\\d{8}"); }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-core test -Dtest='ErrorClassifierTest,RejectExplainerTest,StatusExplainerTest,ReportBuilderTest,DiagnosisStoreTest'`
   预期：FAIL。
 
-- [ ] **Step 3: 实现上述类型和 `status-codes.tsv`**
+- [x] **Step 3: 实现上述类型和 `status-codes.tsv`**
 
   tsv 文件的列为：`hex`、`category`、`messageZh`、`hintZh`。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
   运行：与 Step 2 相同。
   预期：PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add -A && git commit -m "feat: association diagnosis model, error classification and Chinese explanations"

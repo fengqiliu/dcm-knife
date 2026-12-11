@@ -1,0 +1,33 @@
+hex	category	messageZh	hintZh
+0000	SUCCESS	成功	
+0001	WARNING	请求的可选属性不受支持	对方忽略了部分属性，一般不影响使用
+0105	FAILURE	没有这个属性（No such attribute）	检查请求中的属性是否被对方支持
+0106	FAILURE	属性值无效（Invalid attribute value）	检查属性值格式，例如日期、UID
+0107	WARNING	属性列表有误（Attribute list error）	对方无法处理部分属性
+0110	FAILURE	处理失败（Processing failure）	查看对方日志
+0111	FAILURE	SOP 实例重复（Duplicate SOP Instance）	该 UID 已存在；如需重发，请先在对方删除或用 edit 改 UID
+0112	FAILURE	没有这个 SOP 实例	确认 UID 是否正确
+0116	WARNING	属性值超出范围	对方截断或调整了属性值
+0117	FAILURE	SOP 实例 UID 无效（Invalid object instance）	检查 SOPInstanceUID 的格式
+0118	FAILURE	没有这个 SOP 类	对方不支持该 SOP 类
+0119	FAILURE	SOP 类不受支持	对方不支持该 SOP 类
+0120	FAILURE	缺少属性	补全必需的属性后重试
+0121	FAILURE	缺少属性值	补全必需的属性值后重试
+0122	FAILURE	SOP 类不受支持（Refused: SOP Class not supported）	请对方开通该 SOP 类
+0124	FAILURE	没有权限（Refused: Not authorized）	请对方给本机 AE Title 授权
+0210	FAILURE	消息 ID 重复	对方实现异常，请重试
+0211	FAILURE	无法识别的操作（Unrecognized operation）	对方不支持该 DIMSE 操作
+0212	FAILURE	类型错误（Mistyped argument）	请求参数类型不对
+0213	FAILURE	资源受限（Resource limitation）	对方资源不足，稍后重试
+A700	FAILURE	存储空间不足（Out of resources）	请对方清理磁盘空间
+A701	FAILURE	资源不足：无法计算匹配数量	查询条件太宽，请缩小范围
+A702	FAILURE	资源不足：无法完成子操作	对方资源不足，稍后重试或分批传输
+A801	FAILURE	移动目标 AE 未知：对方 PACS 中没有配置该目标 AE	请在对方 PACS 中添加 --dest 指定的 AE Title、IP 和端口
+A900	FAILURE	数据集与 SOP 类不匹配（Identifier does not match SOP Class）	检查查询级别和查询键是否符合该 SOP 类
+B000	WARNING	强制转换了数据元素（Coercion of data elements）	对方修改了部分属性值
+B006	WARNING	有元素被丢弃（Elements discarded）	对方丢弃了部分属性
+B007	WARNING	数据集与 SOP 类不匹配，但已存储	对方仍然存储了该影像
+C000	FAILURE	无法处理（Cannot understand）	对方无法解析该数据集，查看对方日志
+FE00	CANCEL	已取消	
+FF00	PENDING	处理中，还有更多结果	
+FF01	PENDING	处理中，部分可选键不受支持	对方忽略了部分查询键
