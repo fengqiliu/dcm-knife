@@ -26,3 +26,4 @@ knife-dist/jdks/
 # Node (phase 2 UI)
 node_modules/
 dist/
+.claude/worktrees/
