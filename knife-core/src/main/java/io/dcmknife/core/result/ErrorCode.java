@@ -10,6 +10,7 @@ public enum ErrorCode {
   FILE_NOT_FOUND(2, "文件或目录不存在", "检查路径是否正确，含空格的路径要加引号"),
   NODE_NOT_FOUND(2, "节点不存在", "运行 dcmknife node list 查看已保存的节点"),
   NODE_EXISTS(2, "节点已存在", "使用其他节点名，或加 --force 覆盖节点配置"),
+  PORT_IN_USE(2, "端口已被占用", "换一个端口（--port），或关闭占用该端口的程序；可用 netstat -ano | findstr :<端口> 查看占用进程"),
   IO_ERROR(2, "读写文件失败", "检查磁盘空间和目录权限"),
   INTERNAL_ERROR(2, "内部错误", "加 --verbose 重新运行，并把日志反馈给开发者"),
   NOT_DICOM(1, "不是 DICOM 文件", "确认文件来源，或检查文件是否完整"),

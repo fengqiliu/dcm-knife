@@ -6,7 +6,8 @@ package io.dcmknife.core.result;
 public enum WarningCodes {
   HOME_FALLBACK("便携目录不可写，已改用用户主目录", "检查 --home 指定目录的路径和写入权限"),
   CHARSET_MISMATCH("字符集声明与内容不一致或未声明", "查看各候选编码的解码结果，确认后用 charset fix 修复"),
-  MAPPING_CONTAINS_PHI("映射表含原始患者信息，请妥善保管，不要随脱敏数据一起外发", null);
+  MAPPING_CONTAINS_PHI("映射表含原始患者信息，请妥善保管，不要随脱敏数据一起外发", null),
+  FIREWALL_MAY_BLOCK("Windows 防火墙已开启，且没有找到放行该端口的入站规则，对方可能连不上本机", null);
 
   private final String message;
   private final String hint;

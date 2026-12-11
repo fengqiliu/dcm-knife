@@ -1,0 +1,101 @@
+package io.dcmknife.core.scp;
+
+import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.result.KnifeWarning;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 运行一个或多个服务端，直到满足退出条件或被要求停止（如 Ctrl+C），然后全部停止并返回汇总。
+ *
+ * <p>退出条件的计数来自事件：用 {@link #counting(ScpExitCondition, EventSink)} 包一层再交给服务端。
+ */
+public final class ScpRunner {
+  private static final long POLL_MS = 100;
+
+  private volatile String stopReason;
+  private final CountDownLatch done = new CountDownLatch(1);
+
+  /** 包装事件接收方：{@code file_stored} 和 {@code association} 事件会更新退出条件的计数。 */
+  public static EventSink counting(ScpExitCondition cond, EventSink downstream) {
+    return e -> {
+      switch (e.event()) {
+        case "file_stored" -> cond.onFileStored();
+        case "association" -> cond.onAssociationClosed();
+        default -> { }
+      }
+      downstream.emit(e);
+    };
+  }
+
+  /** 阻塞运行。{@code warnings} 会并入汇总。 */
+  public ScpSummary runUntil(List<Startable> scps, ScpExitCondition cond, EventSink events,
+      List<KnifeWarning> warnings) {
+    List<Startable> started = new ArrayList<>();
+    try {
+      for (Startable scp : scps) {
+        scp.start();
+        started.add(scp);
+      }
+      String reason;
+      while (true) {
+        if (stopReason != null) {
+          reason = stopReason;
+          break;
+        }
+        Optional<String> reached = cond.reached(Instant.now());
+        if (reached.isPresent()) {
+          reason = reached.get();
+          break;
+        }
+        try {
+          Thread.sleep(POLL_MS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          reason = ScpExitCondition.INTERRUPTED;
+          break;
+        }
+      }
+      for (Startable scp : started) {
+        scp.stop();
+      }
+      return combine(started, reason, warnings);
+    } catch (RuntimeException e) {
+      for (Startable scp : started) {
+        scp.stop();
+      }
+      throw e;
+    } finally {
+      done.countDown();
+    }
+  }
+
+  /** 要求停止（例如 Ctrl+C），并等待运行结束，最多等 {@code timeoutMs} 毫秒。 */
+  public void stop(String reason, long timeoutMs) {
+    stopReason = reason;
+    try {
+      done.await(timeoutMs, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  private static ScpSummary combine(List<Startable> scps, String reason, List<KnifeWarning> warnings) {
+    ScpSummary first = scps.getFirst().summary();
+    int associations = 0;
+    int files = 0;
+    int failures = 0;
+    for (Startable scp : scps) {
+      ScpSummary s = scp.summary();
+      associations += s.associations();
+      files += s.filesStored();
+      failures += s.failures();
+    }
+    return new ScpSummary(first.aet(), first.port(), associations, files, failures, first.durationMs(), reason,
+        warnings);
+  }
+}

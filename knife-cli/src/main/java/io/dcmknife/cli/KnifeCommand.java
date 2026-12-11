@@ -6,6 +6,7 @@ import io.dcmknife.cli.commands.DumpCommand;
 import io.dcmknife.cli.commands.EchoCommand;
 import io.dcmknife.cli.commands.EditCommand;
 import io.dcmknife.cli.commands.NodeCommand;
+import io.dcmknife.cli.commands.ScpCommand;
 import io.dcmknife.cli.commands.VersionCommand;
 import java.io.PrintStream;
 import java.util.concurrent.Callable;
@@ -20,7 +21,7 @@ import picocli.CommandLine.Spec;
     description = "DICOM 对接调试工具",
     subcommands = {VersionCommand.class, NodeCommand.class, DumpCommand.class,
         CharsetCommand.class, EditCommand.class, AnonCommand.class,
-        EchoCommand.class})
+        EchoCommand.class, ScpCommand.class})
 public final class KnifeCommand implements Callable<Integer> {
   private final PrintStream out;
   private final PrintStream err;

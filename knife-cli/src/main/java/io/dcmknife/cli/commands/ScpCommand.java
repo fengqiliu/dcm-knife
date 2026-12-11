@@ -1,0 +1,202 @@
+package io.dcmknife.cli.commands;
+
+import io.dcmknife.cli.CommandContext;
+import io.dcmknife.cli.GlobalOptions;
+import io.dcmknife.cli.KnifeCommand;
+import io.dcmknife.cli.Runner;
+import io.dcmknife.cli.output.Format;
+import io.dcmknife.cli.text.ScpTextView;
+import io.dcmknife.core.config.Settings;
+import io.dcmknife.core.config.SettingsStore;
+import io.dcmknife.core.diag.DiagnosisStore;
+import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.event.KnifeEvent;
+import io.dcmknife.core.result.CommandResult;
+import io.dcmknife.core.result.ErrorCode;
+import io.dcmknife.core.result.KnifeException;
+import io.dcmknife.core.result.KnifeWarning;
+import io.dcmknife.core.scp.FirewallAdvisor;
+import io.dcmknife.core.scp.ScpExitCondition;
+import io.dcmknife.core.scp.ScpRunner;
+import io.dcmknife.core.scp.ScpSummary;
+import io.dcmknife.core.scp.Startable;
+import io.dcmknife.core.scp.StorageScp;
+import io.dcmknife.core.scp.StorageScpOptions;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
+import picocli.CommandLine.Option;
+import picocli.CommandLine.ParentCommand;
+
+@Command(name = "scp", description = "模拟服务端（Storage SCP 收图、MWL SCP 提供工作列表）",
+    mixinStandardHelpOptions = true, subcommands = {ScpCommand.Store.class})
+public final class ScpCommand implements Callable<Integer> {
+  static final String NAME = "scp";
+
+  @ParentCommand KnifeCommand parent;
+  @Mixin GlobalOptions global;
+
+  @Override
+  public Integer call() {
+    return Runner.execute(context(), NAME, ctx -> {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请选择 scp store");
+    }, null);
+  }
+
+  CommandContext context() {
+    return new CommandContext(global, parent.out(), parent.err());
+  }
+
+  /** 各服务端共用的自动退出选项。 */
+  public static class ExitOptions {
+    @Option(names = "--max-files", paramLabel = "<N>", description = "收到 N 个文件后退出")
+    Integer maxFiles;
+
+    @Option(names = "--max-associations", paramLabel = "<N>", description = "处理 N 个关联后退出")
+    Integer maxAssociations;
+
+    @Option(names = "--idle-timeout", paramLabel = "<秒>", description = "空闲这么多秒后退出")
+    Integer idleTimeoutSeconds;
+
+    @Option(names = "--duration", paramLabel = "<秒>", description = "运行这么多秒后退出")
+    Integer durationSeconds;
+
+    ScpExitCondition condition() {
+      positive("--max-files", maxFiles);
+      positive("--max-associations", maxAssociations);
+      positive("--idle-timeout", idleTimeoutSeconds);
+      positive("--duration", durationSeconds);
+      return new ScpExitCondition(maxFiles, maxAssociations,
+          idleTimeoutSeconds == null ? null : Duration.ofSeconds(idleTimeoutSeconds),
+          durationSeconds == null ? null : Duration.ofSeconds(durationSeconds));
+    }
+
+    private static void positive(String name, Integer v) {
+      if (v != null && v <= 0) {
+        throw new KnifeException(ErrorCode.INVALID_ARGUMENT, name + " 必须大于 0");
+      }
+    }
+  }
+
+  @Command(name = "store", description = "Storage SCP：模拟 PACS 收图", mixinStandardHelpOptions = true)
+  public static final class Store implements Callable<Integer> {
+    @ParentCommand ScpCommand parent;
+    @Mixin ExitOptions exit;
+
+    @Option(names = "--aet", paramLabel = "<AE>", description = "本机 AE Title（默认取设置中的 localAet）")
+    String aet;
+
+    @Option(names = "--port", paramLabel = "<端口>", description = "监听端口（默认 11112；0 表示由系统分配）")
+    Integer port;
+
+    @Option(names = "--bind", paramLabel = "<地址>", defaultValue = "0.0.0.0", description = "监听地址（默认 0.0.0.0）")
+    String bind;
+
+    @Option(names = "--dir", paramLabel = "<目录>", description = "收图目录（默认 便携目录/data/received）")
+    Path dir;
+
+    @Option(names = "--accept-calling", paramLabel = "<AE>", description = "只接受这些对方 AE，可重复")
+    List<String> acceptCalling = new ArrayList<>();
+
+    @Option(names = "--accept-sop-class", paramLabel = "<UID>", description = "只接受这些 SOP 类，可重复")
+    List<String> acceptSopClasses = new ArrayList<>();
+
+    @Option(names = "--accept-ts", paramLabel = "<UID>", description = "只接受这些传输语法，可重复")
+    List<String> acceptTs = new ArrayList<>();
+
+    @Option(names = "--respond-status", paramLabel = "<状态码>",
+        description = "固定返回该状态码且不保存，用于模拟对方出错，如 0xA700")
+    String respondStatus;
+
+    @Override
+    public Integer call() {
+      return Runner.execute(parent.context(), NAME, this::run, ScpTextView::summary);
+    }
+
+    private CommandResult run(CommandContext ctx) {
+      Settings settings = new SettingsStore(ctx.paths()).load();
+      var opts = new StorageScpOptions(aet == null ? settings.localAet() : aet, bind,
+          port == null ? settings.storeScpPort() : checkPort(port), dir == null ? ctx.paths().received() : dir,
+          new HashSet<>(acceptCalling), new HashSet<>(acceptSopClasses), new HashSet<>(acceptTs),
+          respondStatus == null ? null : parseStatus(respondStatus));
+      ScpExitCondition cond = exit.condition();
+      List<KnifeWarning> warnings = new CopyOnWriteArrayList<>();
+      EventSink sink = ScpRunner.counting(cond,
+          withFirewallCheck(baseSink(ctx), warnings, FirewallAdvisor::checkIfWindows));
+      var scp = new StorageScp(opts, sink, new DiagnosisStore(ctx.paths()));
+      ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings);
+      return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
+    }
+  }
+
+  static EventSink baseSink(CommandContext ctx) {
+    return ctx.format() == Format.TEXT ? ScpTextView.eventPrinter(ctx.output().out(), ctx.err())
+        : ctx.events();
+  }
+
+  /** 服务端启动后检查防火墙；有警告时发出 {@code warning} 事件并记入汇总。 */
+  static EventSink withFirewallCheck(EventSink downstream, List<KnifeWarning> warnings,
+      Function<Integer, java.util.Optional<KnifeWarning>> checker) {
+    return e -> {
+      downstream.emit(e);
+      if ("scp_started".equals(e.event()) && e.data().get("port") instanceof Integer p) {
+        checker.apply(p).ifPresent(w -> {
+          warnings.add(w);
+          Map<String, Object> data = new LinkedHashMap<>();
+          data.put("code", w.code());
+          data.put("message", w.message());
+          data.put("hint", w.hint());
+          downstream.emit(KnifeEvent.of("warning", data));
+        });
+      }
+    };
+  }
+
+  /** 运行到退出条件满足；Ctrl+C 时以 INTERRUPTED 结束并照常输出汇总。 */
+  static ScpSummary runWithShutdownHook(List<Startable> scps, ScpExitCondition cond, EventSink sink,
+      List<KnifeWarning> warnings) {
+    var runner = new ScpRunner();
+    Thread hook = new Thread(() -> runner.stop(ScpExitCondition.INTERRUPTED, 10_000), "dcmknife-scp-stop");
+    Runtime.getRuntime().addShutdownHook(hook);
+    try {
+      return runner.runUntil(scps, cond, sink, warnings);
+    } finally {
+      try {
+        Runtime.getRuntime().removeShutdownHook(hook);
+      } catch (IllegalStateException e) {
+        // JVM 正在退出，钩子已在运行
+      }
+    }
+  }
+
+  static int checkPort(int port) {
+    if (port < 0 || port > 65535) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--port 必须在 0 到 65535 之间");
+    }
+    return port;
+  }
+
+  static int parseStatus(String text) {
+    String s = text.strip().toLowerCase(Locale.ROOT);
+    try {
+      int v = s.startsWith("0x") ? Integer.parseInt(s.substring(2), 16) : Integer.parseInt(s);
+      if (v < 0 || v > 0xFFFF) {
+        throw new NumberFormatException();
+      }
+      return v;
+    } catch (NumberFormatException e) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT,
+          "--respond-status 应为 0x0000–0xFFFF 的状态码，如 0xA700");
+    }
+  }
+}

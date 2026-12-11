@@ -906,7 +906,7 @@ git add -A && git commit -m "feat: SCU connector with diagnosis capture and echo
     - `parseProfilesEnabled(String regOutput)`
     - `parseRules(String regOutput) -> List<Rule>`
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 // StorageScpIT（用 dcm4che 的 Association.cstore 直接对 SCP 发送）
@@ -943,12 +943,12 @@ git add -A && git commit -m "feat: SCU connector with diagnosis capture and echo
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am verify -Dit.test=StorageScpIT -Dtest='ReceivedFileWriterTest,FirewallAdvisorTest,ScpExitConditionTest,ScpStoreCommandTest'`
   预期：FAIL。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
   - **StorageScp**：
     - 继承 `BasicCStoreSCP` 并重写 `store(...)`；注册 `BasicCEchoSCP`。
     - 默认 TransferCapability 为 `("*", "*", SCP)`，表示接受所有 SOP 类和传输语法。
@@ -965,12 +965,12 @@ git add -A && git commit -m "feat: SCU connector with diagnosis capture and echo
     - Ctrl+C 通过 shutdown hook 处理：输出汇总，exitReason 记为 `INTERRUPTED`。
     - text 模式下，每收到一张图输出一行中文。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
   运行：与 Step 2 相同。
   预期：PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add -A && git commit -m "feat: storage SCP simulator with auto-exit, events and firewall advisor"
