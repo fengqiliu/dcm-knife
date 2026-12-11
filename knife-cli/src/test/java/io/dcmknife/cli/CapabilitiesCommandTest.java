@@ -115,6 +115,66 @@ class CapabilitiesCommandTest {
   }
 
   @Test
+  void schemaAcceptsSubcommandPathAndCharsetFixUsesBatchEvents() throws IOException {
+    var batch = CliHarness.MAPPER.readTree(getClass().getResourceAsStream("/schemas/batch.events.schema.json"));
+    var charset = CliHarness.MAPPER.readTree(getClass().getResourceAsStream("/schemas/charset.events.schema.json"));
+    var fix = CliHarness.run("schema", "charset", "fix", "--events", "--format", "json");
+    assertThat(fix.exitCode()).isZero();
+    ContractAssertions.assertValid("schema", fix.stdoutJson());
+    assertThat(fix.stdoutJson().at("/result/name").asText()).isEqualTo("batch");
+    assertThat(fix.stdoutJson().at("/result/schema")).isEqualTo(batch);
+
+    // charset / charset check 仍然是 charset 自己的事件
+    for (String[] args : new String[][] {{"schema", "charset", "--events"}, {"schema", "charset", "check", "--events"}}) {
+      String[] full = Arrays.copyOf(args, args.length + 2);
+      full[args.length] = "--format";
+      full[args.length + 1] = "json";
+      assertThat(CliHarness.run(full).stdoutJson().at("/result/schema")).as(String.join(" ", args))
+          .isEqualTo(charset);
+    }
+
+    // 其他子命令路径：结果 schema 属于顶层命令，事件按顶层命令
+    var scpStore = CliHarness.run("schema", "scp", "store", "--format", "json");
+    assertThat(scpStore.exitCode()).isZero();
+    assertThat(scpStore.stdoutJson().at("/result/name").asText()).isEqualTo("scp");
+    var scpEvents = CliHarness.run("schema", "scp", "mwl", "--events", "--format", "json");
+    assertThat(scpEvents.stdoutJson().at("/result/resource").asText()).isEqualTo("scp.events.schema.json");
+
+    // --list 与 capabilities 与此一致
+    var list = CliHarness.run("schema", "--list", "--format", "json").stdoutJson();
+    JsonNode batchEntry = null;
+    for (JsonNode e : list.at("/result/schemas")) {
+      if (e.path("name").asText().equals("batch")) {
+        batchEntry = e;
+      }
+    }
+    assertThat(batchEntry).isNotNull();
+    assertThat(batchEntry.path("commands")).extracting(JsonNode::asText)
+        .containsExactlyInAnyOrder("edit", "anon", "charset fix");
+    var caps = CliHarness.run("capabilities", "--format", "json").stdoutJson();
+    for (JsonNode sub : command(caps, "charset").path("subcommands")) {
+      assertThat(sub.path("formats")).as(sub.path("name").asText()).extracting(JsonNode::asText)
+          .containsExactly("text", "json", "jsonl");
+    }
+    assertThat(command(caps, "node").path("subcommands").get(0).path("formats")).extracting(JsonNode::asText)
+        .containsExactly("text", "json");
+  }
+
+  @Test
+  void schemaUnknownSubcommandIsInvalidArgument() {
+    for (String[] args : new String[][] {{"schema", "charset", "nosuch", "--events"}, {"schema", "version", "fix"},
+        {"schema", "nosuch", "fix"}, {"schema", "envelope", "x"}}) {
+      String[] full = Arrays.copyOf(args, args.length + 2);
+      full[args.length] = "--format";
+      full[args.length + 1] = "json";
+      var r = CliHarness.run(full);
+      assertThat(r.exitCode()).as(String.join(" ", args)).isEqualTo(2);
+      assertThat(r.stdoutJson().at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+      assertThat(r.stdoutJson().at("/error/hint").asText()).isNotBlank();
+    }
+  }
+
+  @Test
   void schemaErrorsAreInvalidArgumentWithHint() {
     for (String[] args : new String[][] {{"schema", "nosuch"}, {"schema", "version", "--events"}, {"schema"}}) {
       String[] full = Arrays.copyOf(args, args.length + 2);

@@ -222,6 +222,8 @@ class AllCommandsContractTest {
 
     l.add(new Invocation("schema ok", "schema", a("schema", "find", "--format", "json"), null, 0));
     l.add(new Invocation("schema events", "schema", a("schema", "edit", "--events", "--format", "json"), null, 0));
+    l.add(new Invocation("schema charset fix events", "schema",
+        a("schema", "charset", "fix", "--events", "--format", "json"), null, 0));
     l.add(new Invocation("schema list", "schema", a("schema", "--list", "--format", "json"), null, 0));
     l.add(new Invocation("schema unknown", "schema", a("schema", "nosuch", "--format", "json"), null, 2));
     return l;

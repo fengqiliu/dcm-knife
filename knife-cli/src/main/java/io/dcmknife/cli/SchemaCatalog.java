@@ -16,11 +16,9 @@ public final class SchemaCatalog {
   /** 外层结构 schema 的名字。 */
   public static final String ENVELOPE = "envelope";
 
-  /** 共用事件 schema 的命令：edit、anon 与 charset fix 的事件都是 batch。 */
-  private static final Map<String, String> EVENTS_ALIASES = Map.of("edit", "batch", "anon", "batch");
-
-  /** 除 {@link #EVENTS_ALIASES} 外，共用某个事件 schema 的子命令（仅用于说明）。 */
-  private static final Map<String, List<String>> EXTRA_EVENT_USERS = Map.of("batch", List.of("charset fix"));
+  /** 事件 schema 不叫命令名的命令（键是空格分隔的命令路径）：edit、anon、charset fix 的事件都是 batch。 */
+  private static final Map<String, String> EVENTS_ALIASES =
+      Map.of("edit", "batch", "anon", "batch", "charset fix", "batch");
 
   private SchemaCatalog() {}
 
@@ -31,9 +29,13 @@ public final class SchemaCatalog {
     return name.equals(ENVELOPE) ? "envelope.schema.json" : name + ".result.schema.json";
   }
 
-  /** 命令的事件 schema 名字（edit、anon 共用 batch）。 */
+  /** 命令路径（如 [charset, fix]）的事件 schema 名字：先查别名（edit、anon、charset fix 为 batch），否则用顶层命令名。 */
+  public static String eventsName(List<String> path) {
+    return EVENTS_ALIASES.getOrDefault(String.join(" ", path), path.getFirst());
+  }
+
   public static String eventsName(String command) {
-    return EVENTS_ALIASES.getOrDefault(command, command);
+    return eventsName(List.of(command));
   }
 
   public static String eventsResource(String eventsName) {
@@ -44,9 +46,9 @@ public final class SchemaCatalog {
     return SchemaCatalog.class.getResource("/schemas/" + resource) != null;
   }
 
-  /** 命令是否有事件流（有事件 schema 即视为支持 jsonl 事件）。 */
-  public static boolean hasEvents(String command) {
-    return exists(eventsResource(eventsName(command)));
+  /** 命令路径是否有事件流（有事件 schema 即视为支持 jsonl 事件）。 */
+  public static boolean hasEvents(List<String> path) {
+    return exists(eventsResource(eventsName(path)));
   }
 
   /** 读取 schema 文件，找不到时返回空。 */
@@ -58,27 +60,27 @@ public final class SchemaCatalog {
     }
   }
 
-  /** 列出外层 schema，以及每个命令的结果 schema 与事件 schema。 */
-  public static List<Entry> list(List<String> commandNames) {
+  /**
+   * 列出外层 schema，以及每个命令的结果 schema 与事件 schema。{@code commandPaths} 是命令树中的全部路径
+   * （如 [scp]、[charset, fix]）；事件 schema 只列出顶层命令，以及事件 schema 与其顶层命令不同的子命令。
+   */
+  public static List<Entry> list(List<List<String>> commandPaths) {
     List<Entry> entries = new ArrayList<>();
     entries.add(new Entry(ENVELOPE, "envelope", resultResource(ENVELOPE), List.of()));
-    for (String c : commandNames) {
-      if (exists(resultResource(c))) {
+    for (List<String> p : commandPaths) {
+      String c = p.getFirst();
+      if (p.size() == 1 && exists(resultResource(c))) {
         entries.add(new Entry(c, "result", resultResource(c), List.of(c)));
       }
     }
     Map<String, List<String>> events = new LinkedHashMap<>();
-    for (String c : commandNames) {
-      String name = eventsName(c);
-      if (exists(eventsResource(name))) {
-        events.computeIfAbsent(name, k -> new ArrayList<>()).add(c);
+    for (List<String> p : commandPaths) {
+      String name = eventsName(p);
+      if (exists(eventsResource(name)) && (p.size() == 1 || !name.equals(eventsName(p.getFirst())))) {
+        events.computeIfAbsent(name, k -> new ArrayList<>()).add(String.join(" ", p));
       }
     }
-    events.forEach((name, users) -> {
-      List<String> all = new ArrayList<>(users);
-      all.addAll(EXTRA_EVENT_USERS.getOrDefault(name, List.of()));
-      entries.add(new Entry(name, "events", eventsResource(name), all));
-    });
+    events.forEach((name, users) -> entries.add(new Entry(name, "events", eventsResource(name), users)));
     return entries;
   }
 }

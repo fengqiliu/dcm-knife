@@ -12,8 +12,10 @@ import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
 import java.io.PrintStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Model.CommandSpec;
@@ -31,11 +33,12 @@ public final class SchemaCommand implements Callable<Integer> {
   @ParentCommand KnifeCommand parent;
   @Spec CommandSpec spec;
 
-  @Parameters(index = "0", arity = "0..1", paramLabel = "<命令>",
-      description = "命令名，如 find；输出 envelope 得到外层结构")
-  String command;
+  @Parameters(arity = "0..2", paramLabel = "<命令> [<子命令>]",
+      description = "命令名，如 find；可再给子命令，如 charset fix；输出 envelope 得到外层结构")
+  List<String> path = new ArrayList<>();
 
-  @Option(names = "--events", description = "输出 jsonl 模式的事件 schema（edit、anon 共用 batch）")
+  @Option(names = "--events",
+      description = "输出 jsonl 模式的事件 schema（edit、anon、charset fix 共用 batch）")
   boolean events;
 
   @Option(names = "--list", description = "列出所有可用的 schema")
@@ -55,23 +58,29 @@ public final class SchemaCommand implements Callable<Integer> {
 
   private CommandResult run(CommandContext ctx) {
     if (list) {
-      if (command != null || events) {
+      if (!path.isEmpty() || events) {
         throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--list 不能与命令名或 --events 同时使用");
       }
-      List<String> names = spec.root().subcommands().values().stream()
-          .map(cl -> cl.getCommandSpec().name()).toList();
-      return CommandResult.success(NAME, new SchemaList(SchemaCatalog.list(names)));
+      List<List<String>> paths = new ArrayList<>();
+      for (CommandLine cl : spec.root().subcommands().values()) {
+        collectPaths(cl, List.of(cl.getCommandSpec().name()), paths);
+      }
+      return CommandResult.success(NAME, new SchemaList(SchemaCatalog.list(paths)));
     }
-    if (command == null) {
+    if (path.isEmpty()) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请给出命令名，或使用 --list")
           .withHint("例如 dcmknife schema find；dcmknife schema --list 列出所有 schema");
+    }
+    String command = path.getFirst();
+    if (path.size() > 1) {
+      checkSubcommand();
     }
     String kind;
     String name;
     String resource;
     if (events) {
       kind = "events";
-      name = SchemaCatalog.eventsName(command);
+      name = SchemaCatalog.eventsName(path);
       resource = SchemaCatalog.eventsResource(name);
     } else {
       kind = command.equals(SchemaCatalog.ENVELOPE) ? "envelope" : "result";
@@ -82,9 +91,28 @@ public final class SchemaCommand implements Callable<Integer> {
     return CommandResult.success(NAME, new SchemaDocument(name, kind, resource, schema));
   }
 
+  private static void collectPaths(CommandLine cl, List<String> path, List<List<String>> out) {
+    out.add(path);
+    for (CommandLine sub : cl.getSubcommands().values()) {
+      List<String> subPath = new ArrayList<>(path);
+      subPath.add(sub.getCommandSpec().name());
+      collectPaths(sub, subPath, out);
+    }
+  }
+
+  /** 给了子命令时，必须是命令树中真实存在的路径。 */
+  private void checkSubcommand() {
+    CommandLine top = spec.root().subcommands().get(path.get(0));
+    if (top == null || !top.getSubcommands().containsKey(path.get(1))) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "没有命令 " + String.join(" ", path))
+          .withHint("dcmknife capabilities 查看所有命令和子命令；dcmknife schema --list 查看所有可用的 schema");
+    }
+  }
+
   private KnifeException notFound(String kind) {
     boolean eventsKind = kind.equals("events");
-    String what = eventsKind ? "命令 " + command + " 没有事件 schema" : "没有名为 " + command + " 的 schema";
+    String shown = String.join(" ", path);
+    String what = eventsKind ? "命令 " + shown + " 没有事件 schema" : "没有名为 " + shown + " 的 schema";
     String hint = eventsKind
         ? "只有长任务命令有事件流；dcmknife schema --list 查看所有可用的 schema"
         : "dcmknife schema --list 查看所有可用的 schema；batch 只有事件 schema，请加 --events";

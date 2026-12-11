@@ -61,7 +61,7 @@ public final class CapabilitiesCommand implements Callable<Integer> {
     List<CommandInfo> commands = new ArrayList<>();
     for (CommandLine cl : spec.root().subcommands().values()) {
       CommandSpec s = cl.getCommandSpec();
-      commands.add(describe(s, formatsOf(s.name())));
+      commands.add(describe(s, List.of(s.name())));
     }
     List<ErrorInfo> errors = Arrays.stream(ErrorCode.values())
         .map(e -> new ErrorInfo(e.name(), e.exitCode(), e.message(), e.hint())).toList();
@@ -76,15 +76,17 @@ public final class CapabilitiesCommand implements Callable<Integer> {
         exitCodes);
   }
 
-  /** 所有命令都接受 text、json；有事件 schema 的命令还输出逐行事件的 jsonl。 */
-  private static List<String> formatsOf(String command) {
-    return SchemaCatalog.hasEvents(command) ? List.of("text", "json", "jsonl") : List.of("text", "json");
+  /** 所有命令都接受 text、json；有事件 schema 的命令（路径）还输出逐行事件的 jsonl。 */
+  private static List<String> formatsOf(List<String> path) {
+    return SchemaCatalog.hasEvents(path) ? List.of("text", "json", "jsonl") : List.of("text", "json");
   }
 
-  private static CommandInfo describe(CommandSpec s, List<String> formats) {
+  private static CommandInfo describe(CommandSpec s, List<String> path) {
     List<CommandInfo> subs = new ArrayList<>();
     for (CommandLine sub : s.subcommands().values()) {
-      subs.add(describe(sub.getCommandSpec(), formats));
+      List<String> subPath = new ArrayList<>(path);
+      subPath.add(sub.getCommandSpec().name());
+      subs.add(describe(sub.getCommandSpec(), subPath));
     }
     var seen = new LinkedHashSet<List<String>>();
     List<OptionInfo> options = new ArrayList<>();
@@ -105,7 +107,7 @@ public final class CapabilitiesCommand implements Callable<Integer> {
           p.arity().toString(), p.index().toString()));
     }
     return new CommandInfo(s.name(), String.join(" ", s.usageMessage().description()), subs, options, positionals,
-        formats);
+        formatsOf(path));
   }
 
   static void render(CommandResult r, PrintStream out) {
