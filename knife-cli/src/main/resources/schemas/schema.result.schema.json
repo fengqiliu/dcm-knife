@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "description": "schema <命令> [--events]：原样返回 schema 文件内容",
+      "type": "object",
+      "required": ["name", "kind", "resource", "schema"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["envelope", "result", "events"] },
+        "resource": { "type": "string", "pattern": "\\.schema\\.json$" },
+        "schema": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "description": "schema --list：所有可用的 schema",
+      "type": "object",
+      "required": ["schemas"],
+      "properties": {
+        "schemas": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "kind", "resource", "commands"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "kind": { "enum": ["envelope", "result", "events"] },
+              "resource": { "type": "string", "pattern": "\\.schema\\.json$" },
+              "commands": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

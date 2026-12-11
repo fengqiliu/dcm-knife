@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["version", "schemaVersion", "commands", "errorCodes", "warningCodes", "exitCodes"],
+  "properties": {
+    "version": { "type": "string", "minLength": 1 },
+    "schemaVersion": { "const": "dcmknife/v1" },
+    "commands": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/command" } },
+    "errorCodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["code", "exitCode", "message", "hint"],
+        "properties": {
+          "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+          "exitCode": { "enum": [1, 2, 3] },
+          "message": { "type": "string", "minLength": 1 },
+          "hint": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "warningCodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+          "message": { "type": "string", "minLength": 1 },
+          "hint": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "exitCodes": {
+      "type": "object",
+      "required": ["0", "1", "2", "3"],
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "command": {
+      "type": "object",
+      "required": ["name", "description", "subcommands", "options", "positionals", "formats"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "subcommands": { "type": "array", "items": { "$ref": "#/$defs/command" } },
+        "options": { "type": "array", "items": { "$ref": "#/$defs/option" } },
+        "positionals": { "type": "array", "items": { "$ref": "#/$defs/positional" } },
+        "formats": {
+          "type": "array",
+          "items": { "enum": ["text", "json", "jsonl"] },
+          "minItems": 2,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "option": {
+      "type": "object",
+      "required": ["names", "description", "required", "arity"],
+      "properties": {
+        "names": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^-" } },
+        "description": { "type": "string" },
+        "required": { "type": "boolean" },
+        "arity": { "type": "string", "minLength": 1 },
+        "defaultValue": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "positional": {
+      "type": "object",
+      "required": ["label", "description", "required", "arity", "index"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "required": { "type": "boolean" },
+        "arity": { "type": "string", "minLength": 1 },
+        "index": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}
