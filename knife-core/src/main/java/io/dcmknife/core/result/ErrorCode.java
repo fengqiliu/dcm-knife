@@ -9,6 +9,7 @@ public enum ErrorCode {
   INVALID_ARGUMENT(2, "参数错误", "运行 dcmknife <命令> --help 查看用法"),
   FILE_NOT_FOUND(2, "文件或目录不存在", "检查路径是否正确，含空格的路径要加引号"),
   NODE_NOT_FOUND(2, "节点不存在", "运行 dcmknife node list 查看已保存的节点"),
+  JOB_NOT_FOUND(2, "找不到该发送任务", "检查任务号；任务记录在 便携目录/data/jobs 下"),
   NODE_EXISTS(2, "节点已存在", "使用其他节点名，或加 --force 覆盖节点配置"),
   PORT_IN_USE(2, "端口已被占用", "换一个端口（--port），或关闭占用该端口的程序；可用 netstat -ano | findstr :<端口> 查看占用进程"),
   IO_ERROR(2, "读写文件失败", "检查磁盘空间和目录权限"),

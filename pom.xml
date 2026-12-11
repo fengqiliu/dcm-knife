@@ -31,7 +31,19 @@
     <json-schema-validator.version>2.0.8</json-schema-validator.version>
 
     <surefire.excludedGroups>scale,interop</surefire.excludedGroups>
+    <scale.argLine></scale.argLine>
   </properties>
+
+  <profiles>
+    <!-- 规模测试：mvn -pl knife-core verify -Pscale -Dit.test=StoreScaleIT -->
+    <profile>
+      <id>scale</id>
+      <properties>
+        <surefire.excludedGroups>interop</surefire.excludedGroups>
+        <scale.argLine>-Xmx256m</scale.argLine>
+      </properties>
+    </profile>
+  </profiles>
 
   <repositories>
     <repository>
@@ -159,7 +171,7 @@
           <version>3.6.1</version>
           <configuration>
             <excludedGroups>${surefire.excludedGroups}</excludedGroups>
-            <argLine>-Dfile.encoding=UTF-8</argLine>
+            <argLine>-Dfile.encoding=UTF-8 ${scale.argLine}</argLine>
             <failIfNoSpecifiedTests>false</failIfNoSpecifiedTests>
           </configuration>
           <executions>

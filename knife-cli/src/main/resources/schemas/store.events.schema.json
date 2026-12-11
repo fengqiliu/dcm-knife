@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "store --format jsonl 的事件行；最后一行是 event=result 的外层结果",
+  "type": "object",
+  "required": [
+    "event",
+    "ts"
+  ],
+  "oneOf": [
+    {
+      "properties": {
+        "event": {
+          "const": "file_result"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sopInstanceUid": {
+          "type": "string"
+        },
+        "result": {
+          "enum": [
+            "SUCCESS",
+            "WARNING",
+            "FAILED",
+            "NOT_SENT",
+            "SKIPPED"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "pattern": "^0x[0-9A-F]{4}$"
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "progress"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "done",
+        "total",
+        "failed"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "association"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "report": {
+          "type": "object",
+          "required": [
+            "id",
+            "direction",
+            "outcome",
+            "timings"
+          ]
+        }
+      },
+      "required": [
+        "report"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

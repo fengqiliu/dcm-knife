@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "store 的 result",
+  "type": "object",
+  "required": [
+    "jobId",
+    "node",
+    "total",
+    "succeeded",
+    "warnings",
+    "failed",
+    "notSent",
+    "skipped",
+    "failures",
+    "associations",
+    "durationMs"
+  ],
+  "properties": {
+    "jobId": {
+      "type": "string",
+      "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$"
+    },
+    "node": {
+      "$ref": "#/$defs/node"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "succeeded": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "warnings": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "failed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "notSent": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "skipped": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "failures": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    },
+    "associations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "direction",
+          "outcome",
+          "timings"
+        ]
+      }
+    },
+    "durationMs": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "item": {
+      "type": "object",
+      "required": [
+        "path",
+        "result"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sopInstanceUid": {
+          "type": "string"
+        },
+        "result": {
+          "enum": [
+            "SUCCESS",
+            "WARNING",
+            "FAILED",
+            "NOT_SENT",
+            "SKIPPED"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "pattern": "^0x[0-9A-F]{4}$"
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "node": {
+      "type": "object",
+      "required": [
+        "aet",
+        "host",
+        "port",
+        "production"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "aet": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "production": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

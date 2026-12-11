@@ -1019,7 +1019,7 @@ git add -A && git commit -m "feat: storage SCP simulator with auto-exit, events 
     - `interface ScuConnectorFactory { ScuConnector create(); }`：每个 worker 创建一个自己的 connector。
   - 事件：`file_result`（data 为 ItemResult）、`progress`（`{done,total,failed}`）、`association`（`{report}`）。
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 // StorePlannerTest
@@ -1064,12 +1064,12 @@ git add -A && git commit -m "feat: storage SCP simulator with auto-exit, events 
 @Test void resumeUnknownJob() { … "JOB_NOT_FOUND" … exit 2 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am verify -Dit.test=StoreServiceIT -Dtest='StorePlannerTest,JobStoreTest,StoreCommandTest'`
   预期：FAIL。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
   每个 worker 依次处理自己的批次，每个批次的流程如下：
   1. 打开一个关联。
@@ -1094,7 +1094,7 @@ git add -A && git commit -m "feat: storage SCP simulator with auto-exit, events 
   2. 再扫描文件；
   3. 只有当 `failed + notSent > 0` 时，返回 `PARTIAL_FAILURE`。
 
-- [ ] **Step 4: 运行测试，确认通过；再手动跑一次规模测试**
+- [x] **Step 4: 运行测试，确认通过；再手动跑一次规模测试**
 
   运行：`mvn -q -pl knife-cli -am verify -Dit.test=StoreServiceIT -Dtest='StorePlannerTest,JobStoreTest,StoreCommandTest'`
   预期：PASS。
@@ -1102,7 +1102,7 @@ git add -A && git commit -m "feat: storage SCP simulator with auto-exit, events 
   运行：`mvn -q -pl knife-core verify -Pscale -Dit.test=StoreScaleIT`
   预期：PASS。把耗时记录到提交说明中。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add -A && git commit -m "feat: batch store with PC planning, job log, resume, parallel and production guard"
