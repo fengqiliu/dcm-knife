@@ -552,7 +552,7 @@ git add -A && git commit -m "feat: charset diagnosis and fix (GB18030/GBK/IR58/U
     - 每处理 100 个文件，或全部处理完时，发出 `progress` 事件，带 `{done, total, failed}`。
   - batch 类命令（edit、anon、charset fix）共用同一份事件 schema `batch.events.schema.json`。
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 @Test void setDeleteToOutputDirPreservingRelativePath(@TempDir Path d) {
@@ -576,22 +576,22 @@ git add -A && git commit -m "feat: charset diagnosis and fix (GB18030/GBK/IR58/U
 @Test void jsonContract() { … ContractAssertions.assertValid("edit", j); }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am test -Dtest='EditServiceTest,EditCommandTest'`
   预期：FAIL。
 
-- [ ] **Step 3: 实现服务和命令**
+- [x] **Step 3: 实现服务和命令**
   - 命令格式：`edit <inputs...> --set TAG=VALUE... --del TAG... (-o <dir> | --in-place)`。
   - 逐个文件读取：用 `DicomInputStream` 加 `IncludeBulkData.YES` 完整读入，确保写回时像素不丢失；写出时保持原来的传输语法。
   - 非 DICOM 文件记为 skipped，有 failed 时退出码为 1。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
   运行：与 Step 2 相同。
   预期：PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add -A && git commit -m "feat: edit command with output-dir/in-place+bak and batch events"
