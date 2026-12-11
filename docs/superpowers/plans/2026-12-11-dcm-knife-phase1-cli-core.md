@@ -13,6 +13,15 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-11-dcm-knife-design.md`
 
+## 开发进度
+
+| 任务 | 状态 | 提交与验证 |
+|---|---|---|
+| Task 1 工程骨架与输出契约 | 已提交 | `79896af`。13 项契约测试通过，已用打包后的 JAR 验证 GBK 文本和 UTF-8 JSON。 |
+| Task 2 便携目录、设置与节点管理 | 已提交 | `23d7847`。干净构建通过 37 项测试，包含 24 项 Task 2 测试。已实测 4 个 Java 进程并发更新节点配置。 |
+| Task 3 测试数据工具、文件遍历、TagPath 与 `dump` | 已提交 | `d5d836b`。`mvn -B -ntp verify` 通过 86 项测试，包含 `knife-core` 61 项和 `knife-cli` 25 项。 |
+| Task 4 字符集诊断与修复 | 开发中 | 已有测试及首次编译失败记录。验收包含 `charset check/fix`、`dump --charset-check` 和全量回归。 |
+
 ## Global Constraints
 
 - 运行与编译环境：Java 21（`maven.compiler.release=21`），Maven 3.9 及以上。
@@ -404,7 +413,7 @@ void sameTag(String s) { assertThat(TagPath.parse(s).leafTag()).isEqualTo(Tag.Pa
 - [x] **Step 4: 运行测试，确认通过**
 
   运行：与 Step 2 相同。
-  预期：PASS。
+  Windows 11、Java 21、Maven 3.9.12 下运行 `mvn -B -ntp verify`，86 项测试通过，失败、错误和跳过均为 0。`dump --charset-check` 的报告生成由 Task 4 接入。
 
 - [x] **Step 5: 提交**
 
