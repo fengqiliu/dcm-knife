@@ -4,7 +4,8 @@ package io.dcmknife.core.result;
  * 稳定的英文警告码。后续任务只追加值，已有值不允许改名。
  */
 public enum WarningCodes {
-  HOME_FALLBACK("便携目录不可写，已改用用户主目录", "检查 --home 指定目录的路径和写入权限");
+  HOME_FALLBACK("便携目录不可写，已改用用户主目录", "检查 --home 指定目录的路径和写入权限"),
+  CHARSET_MISMATCH("字符集声明与内容不一致或未声明", "查看各候选编码的解码结果，确认后用 charset fix 修复");
 
   private final String message;
   private final String hint;

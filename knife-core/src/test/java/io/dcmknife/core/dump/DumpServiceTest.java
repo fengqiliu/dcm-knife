@@ -72,6 +72,16 @@ class DumpServiceTest {
   }
 
   @Test
+  void charsetCheckFillsReportOnlyWhenRequested(@TempDir Path d) {
+    Path f = TestDicom.writeRawText(d.resolve("a.dcm"), "ISO_IR 100", Tag.PatientName, VR.PN,
+        "张三".getBytes(java.nio.charset.Charset.forName("GB18030")));
+    assertThat(new DumpService().dump(f, DumpOptions.defaults()).charset()).isNull();
+    var report = new DumpService().dump(f, new DumpOptions(64, true)).charset();
+    assertThat(report.verdict()).isEqualTo(io.dcmknife.core.charset.CharsetReport.Verdict.MISMATCH_SUSPECTED);
+    assertThat(report.suggested()).isEqualTo("GB18030");
+  }
+
+  @Test
   void nonDicomIsNotDicomError(@TempDir Path d) throws IOException {
     Path f = Files.writeString(d.resolve("readme.txt"), "hello");
     assertThatThrownBy(() -> new DumpService().dump(f, DumpOptions.defaults()))

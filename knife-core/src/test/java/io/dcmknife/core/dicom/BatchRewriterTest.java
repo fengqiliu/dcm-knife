@@ -1,0 +1,128 @@
+package io.dcmknife.core.dicom;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.dcmknife.core.event.KnifeEvent;
+import io.dcmknife.core.result.BatchSummary;
+import io.dcmknife.core.result.ErrorCode;
+import io.dcmknife.core.result.KnifeException;
+import io.dcmknife.testing.TestDicom;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.dcm4che3.data.Attributes;
+import org.dcm4che3.data.Tag;
+import org.dcm4che3.data.UID;
+import org.dcm4che3.data.VR;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class BatchRewriterTest {
+  private static final BatchRewriter.Transform SET_PATIENT_ID = ds -> {
+    var copy = new Attributes(ds);
+    copy.setString(Tag.PatientID, VR.LO, "P2");
+    return copy;
+  };
+
+  @Test
+  void outputDirPreservesRelativePathsAndLeavesOriginals(@TempDir Path d) throws IOException {
+    Path in = TestDicom.ct().patient("张三", "P1").write(d.resolve("in/子目录/a.dcm"));
+    Path single = TestDicom.mr().write(d.resolve("单个 文件.dcm"));
+    List<KnifeEvent> events = new ArrayList<>();
+    BatchSummary s = BatchRewriter.run(
+        new BatchRewriter.Target(List.of(d.resolve("in"), single), d.resolve("out 目录"), false),
+        SET_PATIENT_ID, events::add);
+
+    assertThat(s.total()).isEqualTo(2);
+    assertThat(s.succeeded()).isEqualTo(2);
+    assertThat(s.failed()).isZero();
+    Path out = d.resolve("out 目录/子目录/a.dcm");
+    assertThat(TestDicom.read(out).getString(Tag.PatientID)).isEqualTo("P2");
+    assertThat(TestDicom.read(out).getBytes(Tag.PixelData)).hasSize(128);
+    assertThat(TestDicom.read(d.resolve("out 目录/单个 文件.dcm")).getString(Tag.PatientID)).isEqualTo("P2");
+    assertThat(TestDicom.read(in).getString(Tag.PatientID)).isEqualTo("P1");
+    assertThat(events).extracting(KnifeEvent::event).containsExactly("file_done", "file_done", "progress");
+    assertThat(events.get(0).data()).containsEntry("path", in.toString()).containsEntry("output", out.toString());
+    assertThat(events.get(2).data()).containsEntry("done", 2).containsEntry("total", 2).containsEntry("failed", 0);
+  }
+
+  @Test
+  void inPlaceKeepsNumberedBackups(@TempDir Path d) throws IOException {
+    Path f = TestDicom.ct().patient("A", "P1").write(d.resolve("a.dcm"));
+    var target = new BatchRewriter.Target(List.of(f), null, true);
+    BatchRewriter.run(target, SET_PATIENT_ID, e -> {});
+    assertThat(TestDicom.read(f).getString(Tag.PatientID)).isEqualTo("P2");
+    assertThat(TestDicom.read(d.resolve("a.dcm.bak")).getString(Tag.PatientID)).isEqualTo("P1");
+    BatchRewriter.run(target, SET_PATIENT_ID, e -> {});
+    assertThat(d.resolve("a.dcm.bak.1")).exists();
+    try (var files = Files.list(d)) {
+      assertThat(files.map(p -> p.getFileName().toString())).containsExactlyInAnyOrder(
+          "a.dcm", "a.dcm.bak", "a.dcm.bak.1");
+    }
+  }
+
+  @Test
+  void regeneratesFileMetaFromDatasetKeepingTransferSyntax(@TempDir Path d) {
+    Path f = TestDicom.ct().write(d.resolve("a.dcm"));
+    BatchRewriter.run(new BatchRewriter.Target(List.of(f), d.resolve("out"), false), ds -> {
+      var copy = new Attributes(ds);
+      copy.setString(Tag.SOPInstanceUID, VR.UI, "1.2.3.4");
+      return copy;
+    }, e -> {});
+    Attributes fmi = TestDicom.readFmi(d.resolve("out/a.dcm"));
+    assertThat(fmi.getString(Tag.MediaStorageSOPInstanceUID)).isEqualTo("1.2.3.4");
+    assertThat(fmi.getString(Tag.TransferSyntaxUID)).isEqualTo(UID.ExplicitVRLittleEndian);
+  }
+
+  @Test
+  void skipsNonDicomAndDicomdirAndRecordsFailures(@TempDir Path d) throws IOException {
+    TestDicom.ct().write(d.resolve("in/a.dcm"));
+    Files.writeString(d.resolve("in/readme.txt"), "hi");
+    TestDicom.writeDicomdir(d.resolve("in/DICOMDIR"));
+    List<KnifeEvent> events = new ArrayList<>();
+    BatchSummary s = BatchRewriter.run(
+        new BatchRewriter.Target(List.of(d.resolve("in")), d.resolve("out"), false), SET_PATIENT_ID,
+        events::add);
+    assertThat(s.total()).isEqualTo(3);
+    assertThat(s.succeeded()).isEqualTo(1);
+    assertThat(s.skipped()).isEqualTo(2);
+    assertThat(s.failed()).isZero();
+    assertThat(s.failures()).extracting(BatchSummary.FileFailure::code)
+        .containsExactlyInAnyOrder("SKIPPED_DICOMDIR", "NOT_DICOM");
+    assertThat(events).extracting(KnifeEvent::event).contains("file_skipped");
+    assertThat(d.resolve("out/DICOMDIR")).doesNotExist();
+  }
+
+  @Test
+  void transformFailureCountsAsFailed(@TempDir Path d) {
+    Path f = TestDicom.ct().write(d.resolve("a.dcm"));
+    BatchSummary s = BatchRewriter.run(new BatchRewriter.Target(List.of(f), d.resolve("out"), false),
+        ds -> {
+          throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "坏值");
+        }, e -> {});
+    assertThat(s.failed()).isEqualTo(1);
+    assertThat(s.failures()).singleElement().extracting(BatchSummary.FileFailure::code)
+        .isEqualTo("INVALID_ARGUMENT");
+    assertThat(d.resolve("out/a.dcm")).doesNotExist();
+  }
+
+  @Test
+  void requiresExactlyOneOfOutputDirAndInPlace(@TempDir Path d) {
+    assertThatThrownBy(() -> new BatchRewriter.Target(List.of(d), null, false))
+        .isInstanceOf(KnifeException.class).extracting("code").isEqualTo(ErrorCode.INVALID_ARGUMENT);
+    assertThatThrownBy(() -> new BatchRewriter.Target(List.of(d), d.resolve("o"), true))
+        .isInstanceOf(KnifeException.class).extracting("code").isEqualTo(ErrorCode.INVALID_ARGUMENT);
+  }
+
+  @Test
+  void outputInsideInputDirIsRejected(@TempDir Path d) {
+    TestDicom.ct().write(d.resolve("in/a.dcm"));
+    assertThatThrownBy(() -> BatchRewriter.run(
+        new BatchRewriter.Target(List.of(d.resolve("in")), d.resolve("in/out"), false),
+        SET_PATIENT_ID, e -> {}))
+        .isInstanceOf(KnifeException.class).extracting("code").isEqualTo(ErrorCode.INVALID_ARGUMENT);
+  }
+}

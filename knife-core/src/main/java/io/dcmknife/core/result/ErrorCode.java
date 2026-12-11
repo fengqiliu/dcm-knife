@@ -14,6 +14,7 @@ public enum ErrorCode {
   INTERNAL_ERROR(2, "内部错误", "加 --verbose 重新运行，并把日志反馈给开发者"),
   NOT_DICOM(1, "不是 DICOM 文件", "确认文件来源，或检查文件是否完整"),
   PARTIAL_FAILURE(1, "部分文件处理失败", "查看每个文件的错误信息，处理后重新运行"),
+  SKIPPED_DICOMDIR(1, "DICOMDIR 是目录索引文件，已跳过", "DICOMDIR 不是影像，不需要处理"),
   CONFIRMATION_REQUIRED(3, "该操作需要确认", "按提示加上确认参数后重新运行"),
   PRODUCTION_CONFIRMATION_MISMATCH(
       3, "目标是生产节点，确认参数与节点名不一致", "加上 --confirm-production <节点名>，节点名必须与目标一致"),

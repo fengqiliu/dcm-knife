@@ -456,7 +456,7 @@ git add -A && git commit -m "feat: dicom file probing, TagPath and dump command"
     - targetCode 只能是 `ISO_IR 192` 或 `GB18030`，其他值报 `INVALID_ARGUMENT`。
     - 返回一个新对象，不修改原对象。
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 byte[] GB = "张三".getBytes(Charset.forName("GB18030"));
@@ -491,12 +491,12 @@ byte[] GB = "张三".getBytes(Charset.forName("GB18030"));
 @Test void checkJsonValid() { … ContractAssertions.assertValid("charset", j); }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am test -Dtest='CharsetDiagnoserTest,CharsetFixerTest,CharsetCommandTest'`
   预期：FAIL。
 
-- [ ] **Step 3: 实现诊断逻辑**
+- [x] **Step 3: 实现诊断逻辑**
 
   诊断算法按以下顺序执行（这是需要定死的部分）：
 
@@ -507,14 +507,14 @@ byte[] GB = "张三".getBytes(Charset.forName("GB18030"));
   5. 声明为 `ISO_IR 100`，但所有字段都能被 GB18030 严格解码，且解码结果含有 CJK 统一汉字（U+4E00–U+9FFF）→ 结论为 `MISMATCH_SUSPECTED`，建议编码为 GB18030。如果同时也能被 UTF-8 严格解码并含有多字节字符，优先建议 `ISO_IR 192`。
   6. 不符合以上任何一条 → 结论为 `OK`。
 
-- [ ] **Step 4: 实现修复逻辑**
+- [x] **Step 4: 实现修复逻辑**
 
   `CharsetFixer` 分三步：
   1. 用源编码把每个文本字段的原始字节解码成字符串；
   2. 在新的 Attributes 上先调用 `setSpecificCharacterSet(dicomValue(target))`；
   3. 逐个字段用 `setString` 写回，序列项目要递归处理。
 
-- [ ] **Step 5: 实现命令**
+- [x] **Step 5: 实现命令**
   - `charset check <inputs...>`：
     - 结果：`{files:[{path, report}], total, mismatched}`；
     - 存在 MISMATCH 或 UNDECLARED 时，`ok` 仍为 true，但会在 warnings 中加入 `CHARSET_MISMATCH`。这里判定的是"诊断成功完成"，诊断出问题不算命令失败。
@@ -522,12 +522,12 @@ byte[] GB = "张三".getBytes(Charset.forName("GB18030"));
     - 写文件统一走 `FileWriteSupport`；
     - 结果：`BatchSummary`。
 
-- [ ] **Step 6: 运行测试，确认通过**
+- [x] **Step 6: 运行测试，确认通过**
 
   运行：与 Step 2 相同。
   预期：PASS。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 git add -A && git commit -m "feat: charset diagnosis and fix (GB18030/GBK/IR58/UTF-8/Latin1)"

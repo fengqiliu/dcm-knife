@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "charset check --format jsonl 的事件行：每个文件一行 file {path, report} 或 file_error {path, code, message}",
+  "type": "object",
+  "required": ["event", "ts", "path"],
+  "oneOf": [
+    {
+      "properties": {
+        "event": { "const": "file" },
+        "ts": { "type": "string" },
+        "path": { "type": "string", "minLength": 1 },
+        "report": { "type": "object", "required": ["verdict"] }
+      },
+      "required": ["report"],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": { "const": "file_error" },
+        "ts": { "type": "string" },
+        "path": { "type": "string", "minLength": 1 },
+        "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "message": { "type": "string", "minLength": 1 }
+      },
+      "required": ["code", "message"],
+      "additionalProperties": false
+    }
+  ]
+}

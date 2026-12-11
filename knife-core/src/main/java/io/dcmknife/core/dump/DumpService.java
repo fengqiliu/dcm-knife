@@ -1,5 +1,7 @@
 package io.dcmknife.core.dump;
 
+import io.dcmknife.core.charset.CharsetDiagnoser;
+import io.dcmknife.core.charset.CharsetReport;
 import io.dcmknife.core.dicom.AttributesJson;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
@@ -51,7 +53,8 @@ public class DumpService {
     if (fmi == null && !dataset.containsValue(Tag.SOPClassUID)) {
       throw new KnifeException(ErrorCode.NOT_DICOM, file + "：没有文件元信息，也没有 SOP Class UID");
     }
-    return new DumpResult(file.toString(), fileMeta(fmi, ts), nodes(dataset, opts), null);
+    CharsetReport charset = opts.charsetCheck() ? CharsetDiagnoser.diagnose(dataset) : null;
+    return new DumpResult(file.toString(), fileMeta(fmi, ts), nodes(dataset, opts), charset);
   }
 
   private static DumpResult.FileMeta fileMeta(Attributes fmi, String streamTs) {

@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "charset 的 result：check（json）为 {files,total,mismatched,failed}；check（jsonl/text）为 {total,mismatched,failed}；fix 为 BatchSummary",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["files", "total", "mismatched", "failed"],
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": { "oneOf": [{ "$ref": "#/$defs/fileReport" }, { "$ref": "#/$defs/fileError" }] }
+        },
+        "total": { "type": "integer", "minimum": 0 },
+        "mismatched": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["total", "mismatched", "failed"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "mismatched": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    { "$ref": "#/$defs/batchSummary" }
+  ],
+  "$defs": {
+    "fileReport": {
+      "type": "object",
+      "required": ["path", "report"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "report": { "$ref": "#/$defs/report" }
+      },
+      "additionalProperties": false
+    },
+    "report": {
+      "type": "object",
+      "required": ["declared", "verdict", "fields", "messageZh"],
+      "properties": {
+        "declared": { "type": "array", "items": { "type": "string" } },
+        "verdict": { "enum": ["OK", "NO_NON_ASCII", "UNDECLARED_NON_ASCII", "MISMATCH_SUSPECTED"] },
+        "suggested": { "type": "string" },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["tag", "keyword", "vr", "rawHex", "decodings", "validIn"],
+            "properties": {
+              "tag": { "type": "string" },
+              "keyword": { "type": "string" },
+              "vr": { "type": "string", "pattern": "^[A-Z]{2}$" },
+              "rawHex": { "type": "string" },
+              "decodings": { "type": "object", "additionalProperties": { "type": "string" } },
+              "validIn": { "type": "array", "items": { "type": "string" } }
+            },
+            "additionalProperties": false
+          }
+        },
+        "messageZh": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "fileError": {
+      "type": "object",
+      "required": ["path", "code", "message"],
+      "properties": {
+        "path": { "type": "string" },
+        "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "message": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "batchSummary": {
+      "type": "object",
+      "required": ["total", "succeeded", "skipped", "failed", "failures", "durationMs"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "succeeded": { "type": "integer", "minimum": 0 },
+        "skipped": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "failures": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/fileError" } },
+        "durationMs": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

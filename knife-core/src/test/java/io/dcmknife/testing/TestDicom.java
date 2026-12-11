@@ -9,6 +9,7 @@ import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.UID;
 import org.dcm4che3.data.VR;
+import org.dcm4che3.io.DicomInputStream;
 import org.dcm4che3.io.DicomOutputStream;
 import org.dcm4che3.media.DicomDirWriter;
 
@@ -131,7 +132,28 @@ public final class TestDicom {
     }
   }
 
-  static Path writeAttributes(Path file, Attributes dataset) {
+  /** 读取数据集（含像素数据）。 */
+  public static Attributes read(Path file) {
+    try (var in = new DicomInputStream(file.toFile())) {
+      in.setIncludeBulkData(DicomInputStream.IncludeBulkData.YES);
+      in.readFileMetaInformation();
+      return in.readDataset();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** 读取文件元信息；没有时返回 null。 */
+  public static Attributes readFmi(Path file) {
+    try (var in = new DicomInputStream(file.toFile())) {
+      return in.readFileMetaInformation();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** 把任意数据集写成带文件元信息的显式小端文件。 */
+  public static Path writeAttributes(Path file, Attributes dataset) {
     try {
       createParent(file);
       Attributes fmi = dataset.createFileMetaInformation(UID.ExplicitVRLittleEndian);
