@@ -108,17 +108,17 @@ knife-dist/                               pom.xml, src/assembly/*.xml, launcher/
     - 其他异常转成 `INTERNAL_ERROR`，detail 为异常信息；
     - 按格式输出后返回退出码。
   - `interface TextView { void render(CommandResult r, PrintStream out); }`
-  - `CommandContext`：提供 `Format format()`、`AppPaths paths()`（Task 2 接入，本任务先返回 null）、`EventSink events()`、`PrintStream err()`、`boolean verbose()`。
+  - `CommandContext`：提供 `Format format()`、`Path homeOption()`、`EventSink events()`、`PrintStream err()`、`boolean verbose()`。`AppPaths` 类型和 `paths()` 访问器在 Task 2 一起接入。
   - `GlobalOptions`：picocli mixin，定义 `--format text|json|jsonl`（默认 text）、`--home <dir>`、`--verbose`、`--no-color`。
   - `Main.run(String[] args, PrintStream out, PrintStream err) -> int`：供测试注入输出流；`main` 方法调用它后执行 `System.exit`。
 
-- [ ] **Step 1: 初始化 Maven 多模块工程**
+- [x] **Step 1: 初始化 Maven 多模块工程**
   - 根 pom 是 packaging=pom，包含 `knife-core` 和 `knife-cli` 两个模块，声明 dcm4che 仓库，用 dependencyManagement 统一版本。
   - knife-core 依赖 dcm4che-core、dcm4che-net、dcm4che-deident、jackson-databind、jackson-dataformat-csv 和 slf4j-api。knife-core 要用 `maven-jar-plugin:test-jar` 导出测试类，供 Task 3 共享。
   - knife-cli 依赖 knife-core、picocli、logback-classic；测试依赖 knife-core 的 test-jar 和 json-schema-validator。
   - 测试统一依赖 junit-jupiter 和 assertj；surefire 排除 `@Tag("scale")` 和 `@Tag("interop")` 两类测试。
 
-- [ ] **Step 2: 编写失败的契约测试 `OutputContractTest`**
+- [x] **Step 2: 编写失败的契约测试 `OutputContractTest`**
 
 ```java
 @Test void versionJsonEnvelope() {
@@ -162,17 +162,18 @@ knife-dist/                               pom.xml, src/assembly/*.xml, launcher/
   - `runWithDefaultCharset` 的实现方式：把 text 模式下的 stdout 包装成指定编码的 PrintStream，模拟控制台默认编码；JSON 模式的路径则不应该受这个编码影响。
   - `ContractAssertions.assertValid(String command, JsonNode envelope)` 做两层校验：先用 `envelope.schema.json` 校验外层结构，再用 `schemas/<command>.result.schema.json` 校验 `result` 部分。
 
-- [ ] **Step 3: 运行测试，确认失败**
+- [x] **Step 3: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am test -Dtest=OutputContractTest`
   预期：编译失败，或测试 FAIL。
 
-- [ ] **Step 4: 实现输出契约和 `version` 命令**
+- [x] **Step 4: 实现输出契约和 `version` 命令**
   - **OutputWriter**：
     - json 和 jsonl 模式下，stdout 一律包装成 `new PrintStream(rawOut, true, UTF_8)`；text 模式直接使用传入的流，保持控制台原有编码。
     - jsonl 模式下，最后一行输出外层 JSON，并在其中加上 `"event":"result"`。
     - JSON 序列化统一使用一个 ObjectMapper：开启 `JavaTimeModule`，空值字段不输出；`diagnosis` 和 `error` 为 null 时省略，`warnings` 始终输出（可以是空数组）。
   - **picocli 参数错误**：通过自定义 `ParameterExceptionHandler` 转成 `INVALID_ARGUMENT`。输出格式按原始参数里的 `--format` 值判断，因为参数解析失败时拿不到解析结果。
+  - JSON 和 JSONL 模式的 `--help` 将用法写到 stderr，stdout 为空，退出码为 0。
   - **LoggingSetup.configure(Path logsDirOrNull, boolean verbose)**：用代码方式配置 logback。
     - 根日志级别为 WARN，输出到 stderr；
     - verbose 时，`io.dcmknife` 设为 DEBUG，`org.dcm4che3.net` 设为 INFO；
@@ -180,12 +181,13 @@ knife-dist/                               pom.xml, src/assembly/*.xml, launcher/
     - **任何 appender 都不能指向 stdout**。
   - **version 命令**的结果为 `{version, dcm4cheVersion, javaVersion, os, arch, description:"DICOM 对接调试工具"}`。其中 dcm4cheVersion 从 `org.dcm4che3.data.Implementation.getVersionName()` 取，或者从 dcm4che 的包元数据取；如果取不到，就在 Maven resources 过滤时写入常量。
 
-- [ ] **Step 5: 运行测试，确认通过**
+- [x] **Step 5: 运行测试，确认通过**
 
   运行：`mvn -q -pl knife-cli -am test -Dtest=OutputContractTest`
-  预期：PASS。
+  Windows 11、Java 21.0.8、Maven 3.9.12 下，从干净构建运行 13 项测试，全部通过。覆盖 UTF-8 JSON 和 GBK text 输出、参数错误、JSONL 最终结果与事件、退出码、日志流分离及日志滚动。
+  `mvn -B -ntp verify` 通过。从构建后的 JAR 启动 CLI，验证 GBK 文本、UTF-8 JSON 与 stderr 调试日志分流，以及 JSONL 参数错误返回退出码 2。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git add pom.xml knife-core knife-cli

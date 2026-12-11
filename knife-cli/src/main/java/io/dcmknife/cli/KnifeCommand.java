@@ -1,0 +1,48 @@
+package io.dcmknife.cli;
+
+import io.dcmknife.cli.commands.VersionCommand;
+import java.io.PrintStream;
+import java.util.concurrent.Callable;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Model.CommandSpec;
+import picocli.CommandLine.Spec;
+
+/** 顶层命令。子命令通过 {@code @ParentCommand} 取得 stdout/stderr。 */
+@Command(
+    name = "dcmknife",
+    mixinStandardHelpOptions = true,
+    description = "DICOM 对接调试工具",
+    subcommands = {VersionCommand.class})
+public final class KnifeCommand implements Callable<Integer> {
+  private final PrintStream out;
+  private final PrintStream err;
+
+  @Spec CommandSpec spec;
+
+  public KnifeCommand(PrintStream out, PrintStream err) {
+    this.out = out;
+    this.err = err;
+  }
+
+  public PrintStream out() {
+    return out;
+  }
+
+  public PrintStream err() {
+    return err;
+  }
+
+  /** 没有给子命令：打印用法，按参数错误返回。 */
+  @Override
+  public Integer call() {
+    spec.commandLine().usage(err);
+    return ErrorCodes.INVALID_ARGUMENT_EXIT;
+  }
+
+  static final class ErrorCodes {
+    static final int INVALID_ARGUMENT_EXIT =
+        io.dcmknife.core.result.ErrorCode.INVALID_ARGUMENT.exitCode();
+
+    private ErrorCodes() {}
+  }
+}

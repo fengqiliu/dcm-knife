@@ -1,0 +1,39 @@
+package io.dcmknife.cli;
+
+import io.dcmknife.cli.logging.LoggingSetup;
+import io.dcmknife.cli.text.TextView;
+import io.dcmknife.core.result.CommandResult;
+import io.dcmknife.core.result.ErrorCode;
+import io.dcmknife.core.result.KnifeException;
+import java.util.function.Function;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** 统一执行命令：捕获异常、按格式输出、返回退出码。 */
+public final class Runner {
+  private static final Logger LOG = LoggerFactory.getLogger(Runner.class);
+
+  private Runner() {}
+
+  public static int execute(
+      CommandContext ctx,
+      String command,
+      Function<CommandContext, CommandResult> body,
+      TextView view) {
+    LoggingSetup.configure(null, ctx.verbose());
+    CommandResult result;
+    try {
+      LOG.debug("执行命令：{}", command);
+      result = body.apply(ctx);
+    } catch (KnifeException e) {
+      LOG.debug("命令 {} 失败", command, e);
+      result = CommandResult.failure(command, e.toError(), null);
+    } catch (RuntimeException e) {
+      LOG.error("命令 {} 发生内部错误", command, e);
+      String detail = e.getMessage() == null ? e.getClass().getName() : e.getMessage();
+      result = CommandResult.failure(command, ErrorCode.INTERNAL_ERROR.toError(detail), null);
+    }
+    ctx.output().write(result, view);
+    return result.exitCode();
+  }
+}

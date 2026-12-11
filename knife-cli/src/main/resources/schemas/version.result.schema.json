@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["version", "dcm4cheVersion", "javaVersion", "os", "arch", "description"],
+  "properties": {
+    "version": { "type": "string", "minLength": 1 },
+    "dcm4cheVersion": { "type": "string", "minLength": 1 },
+    "javaVersion": { "type": "string", "minLength": 1 },
+    "os": { "type": "string", "minLength": 1 },
+    "arch": { "type": "string", "minLength": 1 },
+    "description": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": false
+}
