@@ -1419,7 +1419,7 @@ git add -A && git commit -m "feat: capabilities and schema commands with full co
 
     其中 `config/`、`data/`、`logs/` 是空目录，各放一个 `.keep` 文件，保证 zip 里保留这些目录。
 
-- [ ] **Step 1: 编写启动脚本**
+- [x] **Step 1: 编写启动脚本**
 
   `dcmknife.cmd`：
 
@@ -1442,12 +1442,12 @@ git add -A && git commit -m "feat: capabilities and schema commands with full co
 
   **启动脚本不要设置 `stdout.encoding`**。text 模式要沿用控制台自己的编码，否则中文 Windows 上会乱码；json 模式的 UTF-8 输出已经在 OutputWriter 中处理（Task 1）。
 
-- [ ] **Step 2: 确定 jlink 需要的模块列表**
+- [x] **Step 2: 确定 jlink 需要的模块列表**
 
   运行：`jdeps --multi-release 21 --ignore-missing-deps --print-module-deps --class-path "knife-cli/target/lib/*" knife-cli/target/knife-cli-*.jar`
   预期：输出一行逗号分隔的模块列表。把它固定写进 `knife-dist/pom.xml` 的 `jlink.modules` 属性，并额外加上 `jdk.crypto.ec` 和 `jdk.charsets`。**jdk.charsets 必不可少**：GB18030 和 GBK 编码都在这个模块里。
 
-- [ ] **Step 3: 配置 jlink 和打包流程**
+- [x] **Step 3: 配置 jlink 和打包流程**
   - **准备目标平台 JDK**：
     - `fetch-jdks.sh` 从 Adoptium 下载 Temurin 21 的 windows-x64 和 linux-x64 压缩包，解压到 `knife-dist/jdks/<platform>/`。这个目录已加入 .gitignore。
     - 下载地址放在脚本顶部的变量里，方便以后改。
@@ -1459,7 +1459,7 @@ git add -A && git commit -m "feat: capabilities and schema commands with full co
   - **校验文件**：用 antrun 的 `<checksum algorithm="SHA-256">` 生成 `.sha256`。
   - **Maven profile**：整个打包流程放在 `dist` profile 下，默认构建不执行，避免日常开发也要下载 JDK。
 
-- [ ] **Step 4: 编写现场使用说明和第三方许可声明**
+- [x] **Step 4: 编写现场使用说明和第三方许可声明**
 
   `现场使用说明.md` 用中文编写，包括以下几部分：
   - 解压即用的方法；
@@ -1471,7 +1471,7 @@ git add -A && git commit -m "feat: capabilities and schema commands with full co
 
   `THIRD-PARTY-NOTICES.md` 列出 dcm4che（以 MPL 1.1 授权使用）、picocli、Jackson、logback、slf4j，以及 Temurin 运行时（GPLv2 with Classpath Exception）。
 
-- [ ] **Step 5: 构建，然后在 Windows 上跑冒烟测试**
+- [x] **Step 5: 构建，然后在 Windows 上跑冒烟测试**
 
   先构建：
 
@@ -1489,13 +1489,13 @@ git add -A && git commit -m "feat: capabilities and schema commands with full co
   3. 启动 `dcmknife scp store --port 0 --duration 20 --format jsonl`，在后台运行；
   4. 从 `scp_started` 事件中读出端口，然后运行 `dcmknife echo DCMKNIFE@127.0.0.1:<端口> --format json`，要求退出码为 0。
 
-- [ ] **Step 6: 在 Linux 上跑冒烟测试**
+- [ ] **Step 6: 在 Linux 上跑冒烟测试**（未执行：本机 Docker 引擎未启动）
 
   可以用 Docker：`docker run --rm -v <target>:/w eclipse-temurin:21-jre sh /w/smoke.sh /w/dcmknife-<ver>-linux-x64.zip`。这个镜像只是提供一个 Linux 环境，测试时使用的是 zip 自带的 runtime。
 
   预期：输出 `SMOKE OK`。
 
-- [ ] **Step 7: DCMTK 互通测试（可选，手动执行）**
+- [ ] **Step 7: DCMTK 互通测试（可选，手动执行）**（未执行互通测试：本机没有 DCMTK）
 
   `DcmtkInteropIT` 覆盖以下 5 个场景：
   1. DCMTK 的 `echoscu` 连接我们的 `scp store`；
@@ -1507,7 +1507,7 @@ git add -A && git commit -m "feat: capabilities and schema commands with full co
   运行：`set DCMTK_BIN=<dcmtk\bin> && mvn -q -pl knife-cli verify -Pinterop -Dit.test=DcmtkInteropIT`
   预期：PASS。如果没有 DCMTK 可用，在交付说明中注明"未执行互通测试"。
 
-- [ ] **Step 8: 提交**
+- [x] **Step 8: 提交**
 
 ```bash
 git add -A && git commit -m "build: jlink-based portable zips for win-x64 and linux-x64 with launchers and field guide"
