@@ -66,12 +66,12 @@ class OutputContractTest {
   }
 
   @Test
-  void verboseVersionSeparatesLogsFromUtf8JsonInGbkJvm() throws Exception {
+  void verboseVersionSeparatesLogsFromUtf8JsonInGbkJvm(@TempDir Path home) throws Exception {
     var java = Path.of(System.getProperty("java.home"), "bin", "java");
     var classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
     Process process = new ProcessBuilder(java.toString(), "-Dfile.encoding=GBK",
         "-Dstdout.encoding=GBK", "-Dstderr.encoding=UTF-8", "-cp", classpath,
-        Main.class.getName(), "version", "--format=json", "--verbose").start();
+        Main.class.getName(), "version", "--format=json", "--verbose", "--home", home.toString()).start();
     try {
       assertThat(process.waitFor(15, TimeUnit.SECONDS)).isTrue();
       var r = CliHarness.CliRun.of(process.exitValue(), process.getInputStream().readAllBytes(),
@@ -156,11 +156,12 @@ class OutputContractTest {
   }
 
   @Test
-  void jsonlEventsPrecedeResultAndWarningsAlsoGoToStderr() {
+  void jsonlEventsPrecedeResultAndWarningsAlsoGoToStderr(@TempDir Path home) {
     var stdout = new ByteArrayOutputStream();
     var stderr = new ByteArrayOutputStream();
     var options = new GlobalOptions();
     options.format = Format.JSONL;
+    options.home = home;
     var ctx = new CommandContext(options, utf8(stdout), utf8(stderr));
     var warning = new KnifeWarning("TEST_WARNING", "测试警告", "检查结果");
 
@@ -182,9 +183,10 @@ class OutputContractTest {
   }
 
   @Test
-  void runnerMapsBusinessErrorsToTheirExitCodes() {
+  void runnerMapsBusinessErrorsToTheirExitCodes(@TempDir Path home) {
     var options = new GlobalOptions();
     options.format = Format.JSON;
+    options.home = home;
     for (ErrorCode error : List.of(ErrorCode.NOT_DICOM, ErrorCode.CONFIRMATION_REQUIRED)) {
       var stdout = new ByteArrayOutputStream();
       var ctx = new CommandContext(options, utf8(stdout), utf8(new ByteArrayOutputStream()));

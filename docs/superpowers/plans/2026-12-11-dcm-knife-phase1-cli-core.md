@@ -199,11 +199,11 @@ git commit -m "feat: project skeleton and output contract (envelope, exit codes,
 ### Task 2: 便携目录、设置与节点管理
 
 **Files:**
-- Create: `knife-core/src/main/java/io/dcmknife/core/config/{AppPaths,Settings,SettingsStore,Node,NodeStore,NodeRef,NodeResolver,ProductionGuard}.java`
+- Create: `knife-core/src/main/java/io/dcmknife/core/config/{AppPaths,ConfigFiles,Settings,SettingsStore,Node,NodeStore,NodeRef,NodeResolver,ProductionGuard}.java`
 - Create: `knife-cli/src/main/java/io/dcmknife/cli/commands/NodeCommand.java`, `knife-cli/src/main/java/io/dcmknife/cli/text/NodeTextView.java`
 - Create: `knife-cli/src/main/resources/schemas/node.result.schema.json`
 - Modify: `CommandContext`、`Runner`：接入 AppPaths，HOME_FALLBACK 警告写入 warnings
-- Test: `knife-core/src/test/java/io/dcmknife/core/config/{AppPathsTest,NodeStoreTest,NodeResolverTest,ProductionGuardTest}.java`, `knife-cli/src/test/java/io/dcmknife/cli/NodeCommandTest.java`
+- Test: `knife-core/src/test/java/io/dcmknife/core/config/{AppPathsTest,SettingsStoreTest,NodeStoreTest,NodeResolverTest,ProductionGuardTest}.java`, `knife-cli/src/test/java/io/dcmknife/cli/NodeCommandTest.java`
 
 **Interfaces:**
 - Consumes: Task 1 的 `ErrorCode`、`KnifeException`、`CommandResult`。
@@ -212,11 +212,11 @@ git commit -m "feat: project skeleton and output contract (envelope, exit codes,
     - 访问器：`home() config() data() jobs() received() mwl() anon() retrieved() logs() diagnosis()`，以及 `Optional<KnifeWarning> fallbackWarning()`。
     - 子目录对应关系：config、data、`data/jobs`、`data/received`、`data/mwl`、`data/anon`、`data/retrieved`、logs、`logs/diagnosis`。这些目录在首次访问时创建。
   - `record Settings(String localAet, int storeScpPort, int mwlScpPort)`：默认值为 `DCMKNIFE`、`11112`、`11113`，存放在 `config/settings.json`。
-  - `SettingsStore(AppPaths).load() -> Settings`
+  - `SettingsStore(AppPaths).load() -> Settings`。首次加载时写入默认设置，后续加载时允许省略字段以使用默认值。
   - `record Node(String name, String aet, String host, int port, boolean production, String description, TlsConfig tls)`，其中 `record TlsConfig(boolean enabled)`。TLS 字段先预留，固定为 false。
   - `NodeStore(AppPaths)`：提供 `list()`、`find(String name) -> Optional<Node>`、`add(Node n, boolean force)`、`remove(String name)`。
     - 存储文件为 `config/nodes.json`，结构是 `{"version":1,"nodes":[…]}`；
-    - 写入方式：先写临时文件，再 rename；
+    - 更新时锁定配置，先写同目录临时文件，再原子替换；
     - 新增错误码：`NODE_NOT_FOUND(2)`、`NODE_EXISTS(2)`。
   - `NodeRef.parse(String) -> NodeRef`：可以是具名引用，也可以是 `AE@host:port` 形式的临时地址。正则为 `^([^@\\]{1,16})@([^:@]+):(\d{1,5})$`。
   - `NodeResolver(NodeStore).resolve(NodeRef) -> Node`：临时地址得到的 `Node.name` 为 `null`；如果它的 host 和 port 与某个已保存的**生产节点**相同，就返回那个节点，即名称和 production 标记都沿用它（对应 Review Focus 1）。
@@ -226,17 +226,21 @@ git commit -m "feat: project skeleton and output contract (envelope, exit codes,
     - 给了确认参数但和节点名不一致：抛出 `PRODUCTION_CONFIRMATION_MISMATCH`。
   - 参数校验（违反时报 `INVALID_ARGUMENT`）：AE Title 长度 1–16，不含反斜杠，不能全是空格；端口范围 1–65535。
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 // AppPathsTest
 @Test void cliHomeWins(@TempDir Path t) { assertThat(AppPaths.resolve(t.resolve("h"), "/x").home()).isEqualTo(t.resolve("h")); }
-@Test void unwritableHomeFallsBackWithWarning(@TempDir Path t) {
-  Path ro = Files.createDirectories(t.resolve("ro")); ro.toFile().setWritable(false);
-  var p = AppPaths.resolve(null, ro.toString());
-  assumeFalse(Files.isWritable(ro));   // Windows 上 setWritable 对目录可能无效，此时跳过
-  assertThat(p.home()).isEqualTo(Path.of(System.getProperty("user.home"), ".dcmknife"));
-  assertThat(p.fallbackWarning()).get().extracting(KnifeWarning::code).isEqualTo("HOME_FALLBACK");
+@Test void unwritableHomeFallsBackWithWarning(@TempDir Path t) throws IOException {
+  Path file = Files.createFile(t.resolve("已存在的文件"));
+  String previous = System.setProperty("user.home", t.toString());
+  try {
+    var p = AppPaths.resolve(file, null);
+    assertThat(p.home()).isEqualTo(t.resolve(".dcmknife"));
+    assertThat(p.fallbackWarning()).get().extracting(KnifeWarning::code).isEqualTo("HOME_FALLBACK");
+  } finally {
+    System.setProperty("user.home", previous);
+  }
 }
 @Test void chineseAndSpaceInHome(@TempDir Path t) {           // Review Focus 3
   var p = AppPaths.resolve(t.resolve("影像 数据"), null);
@@ -260,7 +264,7 @@ git commit -m "feat: project skeleton and output contract (envelope, exit codes,
     .extracting("code").isEqualTo(ErrorCode.PRODUCTION_CONFIRMATION_MISMATCH); }
 // NodeCommandTest
 @Test void addListRemoveJson() {
-  CliHarness h = CliHarness.withTempHome();
+  var h = CliHarness.withTempHome();
   assertThat(h.run("node","add","pacs","PACS@10.0.0.1:104","--production","--format","json").exitCode()).isZero();
   var list = h.run("node","list","--format","json").stdoutJson();
   assertThat(list.at("/result/nodes/0/production").asBoolean()).isTrue();
@@ -269,25 +273,26 @@ git commit -m "feat: project skeleton and output contract (envelope, exit codes,
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
-  运行：`mvn -q -pl knife-cli -am test -Dtest='AppPathsTest,NodeStoreTest,NodeResolverTest,ProductionGuardTest,NodeCommandTest'`
-  预期：FAIL。
+  运行：`mvn -q -pl knife-cli -am test -Dtest='AppPathsTest,SettingsStoreTest,NodeStoreTest,NodeResolverTest,ProductionGuardTest,NodeCommandTest'`
+  开发前在 `knife-core:testCompile` 复现配置和节点类型缺失导致的编译失败。
 
-- [ ] **Step 3: 实现上述类型，以及 `node add|list|rm` 命令**
+- [x] **Step 3: 实现上述类型，以及 `node add|list|rm` 命令**
   - `node add` 的参数为 `<name> <AE@host:port> [--production] [--description <s>] [--force]`。
   - `node list` 的结果为 `{nodes:[…]}`；add 和 rm 的结果为 `{node:{…}}`。
   - CLI 在每个命令执行前调用 `LoggingSetup.configure(paths.logs(), verbose)`。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
-  运行：与 Step 2 相同。
-  预期：PASS。
+  定向测试通过。Windows 11、Java 21.0.8、Maven 3.9.12 上运行 `mvn -B -ntp clean verify`，37 项测试全部通过，其中包括 24 项 Task 2 测试及 13 项 Task 1 回归测试。
+  使用打包后的 JAR 验证中文和空格目录、目录优先级和回退、JSONL 删除及错误退出码。4 个独立 Java 进程并发写入同一份 `nodes.json`，读回 4 条记录。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
-git add -A && git commit -m "feat: portable home, settings and node management with production guard"
+git add -- knife-core knife-cli docs/superpowers/plans/2026-12-11-dcm-knife-phase1-cli-core.md
+git commit -m "feat: portable home, settings and node management with production guard"
 ```
 
 ---

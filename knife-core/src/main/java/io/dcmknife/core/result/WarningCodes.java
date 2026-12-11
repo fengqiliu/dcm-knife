@@ -2,11 +2,9 @@ package io.dcmknife.core.result;
 
 /**
  * 稳定的英文警告码。后续任务只追加值，已有值不允许改名。
- *
- * <p>Task 2 起陆续加入：HOME_FALLBACK、CHARSET_MISMATCH、MAPPING_CONTAINS_PHI、FIREWALL_MAY_BLOCK。
  */
 public enum WarningCodes {
-  ;
+  HOME_FALLBACK("便携目录不可写，已改用用户主目录", "检查 --home 指定目录的路径和写入权限");
 
   private final String message;
   private final String hint;

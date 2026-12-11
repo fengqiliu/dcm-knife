@@ -35,7 +35,11 @@ public final class Main {
   private static int handleParameterError(
       ParameterException ex, String[] rawArgs, PrintStream out, PrintStream err) {
     Format format = Format.sniff(Arrays.asList(rawArgs));
-    String command = ex.getCommandLine().getCommandName();
+    CommandLine commandLine = ex.getCommandLine();
+    while (commandLine.getParent() != null && commandLine.getParent().getParent() != null) {
+      commandLine = commandLine.getParent();
+    }
+    String command = commandLine.getCommandName();
     CommandResult r =
         CommandResult.failure(command, ErrorCode.INVALID_ARGUMENT.toError(parameterDetail(ex)), null);
     new OutputWriter(format, out, err).write(r, null);

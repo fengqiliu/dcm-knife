@@ -20,7 +20,8 @@ public final class LoggingSetup {
 
   private LoggingSetup() {}
 
-  public static synchronized void configure(Path logsDirOrNull, boolean verbose) {
+  /** 返回关闭本次文件日志的操作，供命令结束时释放文件句柄。 */
+  public static synchronized Runnable configure(Path logsDirOrNull, boolean verbose) {
     LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
     context.reset();
 
@@ -43,10 +44,15 @@ public final class LoggingSetup {
       var file = rollingFile(context, logsDirOrNull.resolve("dcmknife.log"));
       if (file.isStarted()) {
         root.addAppender(file);
+        return () -> {
+          root.detachAppender(file);
+          file.stop();
+        };
       } else {
         root.warn("无法写入日志文件：{}", file.getFile());
       }
     }
+    return () -> {};
   }
 
   private static PatternLayoutEncoder encoder(LoggerContext context, Charset charset) {

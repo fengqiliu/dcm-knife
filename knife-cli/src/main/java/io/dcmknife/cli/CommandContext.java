@@ -2,6 +2,7 @@ package io.dcmknife.cli;
 
 import io.dcmknife.cli.output.Format;
 import io.dcmknife.cli.output.OutputWriter;
+import io.dcmknife.core.config.AppPaths;
 import io.dcmknife.core.event.EventSink;
 import java.io.PrintStream;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ public final class CommandContext {
   private final OutputWriter output;
   private final PrintStream err;
   private final EventSink events;
+  private AppPaths paths;
 
   public CommandContext(GlobalOptions options, PrintStream out, PrintStream err) {
     this.options = options;
@@ -24,9 +26,15 @@ public final class CommandContext {
     return options.format();
   }
 
-  /** {@code --home} 原始值；Task 2 起由 {@code paths()} 解析成便携目录。 */
   public Path homeOption() {
     return options.home();
+  }
+
+  public AppPaths paths() {
+    if (paths == null) {
+      paths = AppPaths.resolve(homeOption(), System.getProperty("dcmknife.home"));
+    }
+    return paths;
   }
 
   public EventSink events() {
