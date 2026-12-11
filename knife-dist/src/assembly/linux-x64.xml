@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/ASSEMBLY/2.2.0 https://maven.apache.org/xsd/assembly-2.2.0.xsd">
+  <id>linux-x64</id>
+  <formats>
+    <format>zip</format>
+  </formats>
+  <includeBaseDirectory>true</includeBaseDirectory>
+  <baseDirectory>dcmknife-${project.version}-linux-x64</baseDirectory>
+
+  <files>
+    <file>
+      <source>launcher/dcmknife</source>
+      <outputDirectory>/</outputDirectory>
+      <fileMode>0755</fileMode>
+      <lineEnding>unix</lineEnding>
+    </file>
+    <file>
+      <source>docs/现场使用说明.md</source>
+      <outputDirectory>/</outputDirectory>
+      <fileMode>0644</fileMode>
+      <lineEnding>unix</lineEnding>
+    </file>
+    <file>
+      <source>docs/THIRD-PARTY-NOTICES.md</source>
+      <outputDirectory>/</outputDirectory>
+      <fileMode>0644</fileMode>
+      <lineEnding>unix</lineEnding>
+    </file>
+  </files>
+
+  <fileSets>
+    <!-- jlink ran on a Windows or other host, so the executable bit is lost: restore it here -->
+    <fileSet>
+      <directory>${project.build.directory}/runtime-linux-x64</directory>
+      <outputDirectory>runtime</outputDirectory>
+      <excludes>
+        <exclude>bin/**</exclude>
+        <exclude>lib/jspawnhelper</exclude>
+      </excludes>
+      <fileMode>0644</fileMode>
+      <directoryMode>0755</directoryMode>
+    </fileSet>
+    <fileSet>
+      <directory>${project.build.directory}/runtime-linux-x64</directory>
+      <outputDirectory>runtime</outputDirectory>
+      <includes>
+        <include>bin/**</include>
+        <include>lib/jspawnhelper</include>
+      </includes>
+      <fileMode>0755</fileMode>
+      <directoryMode>0755</directoryMode>
+    </fileSet>
+    <fileSet>
+      <directory>../knife-cli/src/main/resources/schemas</directory>
+      <outputDirectory>schemas</outputDirectory>
+      <fileMode>0644</fileMode>
+      <directoryMode>0755</directoryMode>
+    </fileSet>
+    <!-- config/, data/, logs/ with a .keep file each so the empty directories survive zipping -->
+    <fileSet>
+      <directory>skeleton</directory>
+      <outputDirectory>/</outputDirectory>
+      <includes>
+        <include>config/.keep</include>
+        <include>data/.keep</include>
+        <include>logs/.keep</include>
+      </includes>
+      <fileMode>0644</fileMode>
+      <directoryMode>0755</directoryMode>
+    </fileSet>
+  </fileSets>
+
+  <dependencySets>
+    <dependencySet>
+      <outputDirectory>lib</outputDirectory>
+      <useProjectArtifact>false</useProjectArtifact>
+      <scope>runtime</scope>
+      <fileMode>0644</fileMode>
+      <directoryMode>0755</directoryMode>
+    </dependencySet>
+  </dependencySets>
+</assembly>

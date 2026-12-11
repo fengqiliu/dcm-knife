@@ -1,0 +1,18 @@
+# 第三方许可声明 (Third-Party Notices)
+
+dcmknife 的发布包包含下列第三方软件。各组件版本以发布包 `lib/` 目录中的 jar 文件名为准。
+
+| 组件 | 用途 | 许可 | 项目地址 |
+|---|---|---|---|
+| dcm4che (dcm4che-core、dcm4che-net、dcm4che-dict、dcm4che-dcmr、dcm4che-deident) | DICOM 读写、网络协议、脱敏 | Mozilla Public License 1.1 (MPL 1.1)，按 MPL 1.1 授权使用 | https://github.com/dcm4che/dcm4che |
+| picocli | 命令行解析 | Apache License 2.0 | https://github.com/remkop/picocli |
+| Jackson (jackson-core、jackson-databind、jackson-annotations、jackson-dataformat-csv、jackson-datatype-jsr310) | JSON、CSV 读写 | Apache License 2.0 | https://github.com/FasterXML/jackson |
+| logback (logback-classic、logback-core) | 日志 | EPL 1.0 与 LGPL 2.1 双许可（任选其一） | https://logback.qos.ch |
+| SLF4J (slf4j-api) | 日志接口 | MIT License | https://www.slf4j.org |
+| Eclipse Temurin 21 运行时（`runtime/` 目录，由 jlink 裁剪） | Java 运行时 | GNU General Public License v2 with the Classpath Exception | https://adoptium.net/temurin |
+
+## 说明
+
+- **dcm4che**：以 MPL 1.1 授权使用。dcm4che 的源代码可从上面的项目地址获得；dcmknife 以未修改的 jar 形式分发 dcm4che。
+- **Temurin 运行时**：运行时由 Eclipse Temurin 21 的 jmods 经 jlink 裁剪而成，只包含本工具用到的模块。其许可为 GPLv2 with Classpath Exception，该例外允许运行在其上的程序（包括 dcmknife）不受 GPL 传染。运行时的许可文本随 Temurin 一并提供在 `runtime/legal/` 目录中。
+- 各组件的完整许可文本请见其项目地址。

@@ -1,0 +1,3 @@
+#!/bin/sh
+DK_HOME=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+exec "$DK_HOME/runtime/bin/java" -Ddcmknife.home="$DK_HOME" -cp "$DK_HOME/lib/*" io.dcmknife.cli.Main "$@"

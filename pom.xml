@@ -14,6 +14,7 @@
   <modules>
     <module>knife-core</module>
     <module>knife-cli</module>
+    <module>knife-dist</module>
   </modules>
 
   <properties>
@@ -41,6 +42,13 @@
       <properties>
         <surefire.excludedGroups>interop</surefire.excludedGroups>
         <scale.argLine>-Xmx256m</scale.argLine>
+      </properties>
+    </profile>
+    <!-- DCMTK 互通测试：set DCMTK_BIN=<dcmtk\bin> && mvn -pl knife-cli -am verify -Pinterop -Dit.test=DcmtkInteropIT -->
+    <profile>
+      <id>interop</id>
+      <properties>
+        <surefire.excludedGroups>scale</surefire.excludedGroups>
       </properties>
     </profile>
   </profiles>

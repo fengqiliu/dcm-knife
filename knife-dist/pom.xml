@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.dcmknife</groupId>
+    <artifactId>dcmknife-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>knife-dist</artifactId>
+  <packaging>pom</packaging>
+  <name>knife-dist</name>
+  <description>Portable zips (jlink runtime + launchers) for win-x64 and linux-x64</description>
+
+  <properties>
+    <!-- jdeps print-module-deps on knife-cli plus its runtime jars gives
+         java.base,java.desktop,java.naming,java.sql. jdk.crypto.ec (TLS curves) and
+         jdk.charsets (GBK, GB18030 and other extended charsets) are loaded reflectively,
+         so jdeps cannot see them. -->
+    <jlink.modules>java.base,java.desktop,java.naming,java.sql,jdk.crypto.ec,jdk.charsets</jlink.modules>
+    <exec-maven-plugin.version>3.6.3</exec-maven-plugin.version>
+    <maven-antrun-plugin.version>3.2.0</maven-antrun-plugin.version>
+    <maven-assembly-plugin.version>3.8.0</maven-assembly-plugin.version>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.dcmknife</groupId>
+      <artifactId>knife-cli</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <finalName>dcmknife-${project.version}</finalName>
+  </build>
+
+  <profiles>
+    <!-- mvn -Pdist -DskipTests package   (run knife-dist/scripts/fetch-jdks.sh first)
+         The default build does nothing in this module: no JDK download, no jlink. -->
+    <profile>
+      <id>dist</id>
+      <build>
+        <plugins>
+          <!-- Plugin order matters (same-phase executions run in pom order):
+               assembly (package) < antrun (prepare-package delete, package checksum) < exec (prepare-package jlink) -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-assembly-plugin</artifactId>
+            <version>${maven-assembly-plugin.version}</version>
+            <executions>
+              <execution>
+                <id>zips</id>
+                <phase>package</phase>
+                <goals><goal>single</goal></goals>
+                <configuration>
+                  <descriptors>
+                    <descriptor>src/assembly/win-x64.xml</descriptor>
+                    <descriptor>src/assembly/linux-x64.xml</descriptor>
+                  </descriptors>
+                  <attach>false</attach>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-antrun-plugin</artifactId>
+            <version>${maven-antrun-plugin.version}</version>
+            <executions>
+              <execution>
+                <id>prepare-runtime-dirs</id>
+                <phase>prepare-package</phase>
+                <goals><goal>run</goal></goals>
+                <configuration>
+                  <target>
+                    <fail message="Missing JDK for jlink. Run: sh knife-dist/scripts/fetch-jdks.sh">
+                      <condition>
+                        <not>
+                          <and>
+                            <available file="${project.basedir}/jdks/win-x64/jmods" type="dir"/>
+                            <available file="${project.basedir}/jdks/linux-x64/jmods" type="dir"/>
+                          </and>
+                        </not>
+                      </condition>
+                    </fail>
+                    <!-- jlink refuses to write into an existing directory -->
+                    <delete dir="${project.build.directory}/runtime-win-x64"/>
+                    <delete dir="${project.build.directory}/runtime-linux-x64"/>
+                  </target>
+                </configuration>
+              </execution>
+              <execution>
+                <id>checksums</id>
+                <phase>package</phase>
+                <goals><goal>run</goal></goals>
+                <configuration>
+                  <target>
+                    <!-- one "<hash> *<file>" line per zip, readable by sha256sum -c -->
+                    <checksum algorithm="SHA-256" fileext=".sha256" format="MD5SUM">
+                      <fileset dir="${project.build.directory}" includes="dcmknife-${project.version}-*.zip"/>
+                    </checksum>
+                  </target>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <version>${exec-maven-plugin.version}</version>
+            <executions>
+              <execution>
+                <id>jlink-win-x64</id>
+                <phase>prepare-package</phase>
+                <goals><goal>exec</goal></goals>
+                <configuration>
+                  <executable>${java.home}/bin/jlink</executable>
+                  <arguments>
+                    <argument>--module-path</argument>
+                    <argument>${project.basedir}/jdks/win-x64/jmods</argument>
+                    <argument>--add-modules</argument>
+                    <argument>${jlink.modules}</argument>
+                    <argument>--strip-debug</argument>
+                    <argument>--no-header-files</argument>
+                    <argument>--no-man-pages</argument>
+                    <argument>--compress</argument>
+                    <argument>zip-6</argument>
+                    <argument>--output</argument>
+                    <argument>${project.build.directory}/runtime-win-x64</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>jlink-linux-x64</id>
+                <phase>prepare-package</phase>
+                <goals><goal>exec</goal></goals>
+                <configuration>
+                  <executable>${java.home}/bin/jlink</executable>
+                  <arguments>
+                    <argument>--module-path</argument>
+                    <argument>${project.basedir}/jdks/linux-x64/jmods</argument>
+                    <argument>--add-modules</argument>
+                    <argument>${jlink.modules}</argument>
+                    <argument>--strip-debug</argument>
+                    <argument>--no-header-files</argument>
+                    <argument>--no-man-pages</argument>
+                    <argument>--compress</argument>
+                    <argument>zip-6</argument>
+                    <argument>--output</argument>
+                    <argument>${project.build.directory}/runtime-linux-x64</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
+</project>
