@@ -1288,7 +1288,7 @@ git add -A && git commit -m "feat: find command (patient/study/series/image/MWL)
     - 基于 `BasicCMoveSCP` 和 `BasicCGetSCP`，用 `BasicRetrieveTask<InstanceLocator>` 实现，匹配时不看查询键，返回全部文件。
     - 目标 AE 不在 moveDestinations 中时，返回状态 0xA801。
 
-- [ ] **Step 1: 编写失败的测试**
+- [x] **Step 1: 编写失败的测试**
 
 ```java
 @Test void moveToOurStorageScp() { /* StorageScp(DEST)；TestRetrieveScp 带 3 个文件，目标映射 DEST→StorageScp 端口
@@ -1301,24 +1301,24 @@ git add -A && git commit -m "feat: find command (patient/study/series/image/MWL)
 @Test void contracts() { ContractAssertions.assertValid("move", …); ContractAssertions.assertValid("get", …); }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
   运行：`mvn -q -pl knife-cli -am verify -Dit.test=RetrieveServiceIT -Dtest=RetrieveCommandTest`
   预期：FAIL。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
   - 命令格式：
     - `move <node> --dest <AE> --level STUDY|SERIES|IMAGE -k KEY=VAL... [--confirm-production <n>]`
     - `get <node> --level … -k … [-o <dir, 默认 data/retrieved>] [--sop-class UID]...`
   - move 和 get 都使用 Study Root 模型。
   - 子操作计数取自最后一个响应中的这几个字段：`NumberOfCompletedSuboperations`、`NumberOfFailedSuboperations`、`NumberOfWarningSuboperations`、`NumberOfRemainingSuboperations`。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
   运行：与 Step 2 相同。
   预期：PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add -A && git commit -m "feat: move and get commands with sub-operation reporting"
