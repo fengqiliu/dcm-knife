@@ -16,6 +16,11 @@
   <dependencies>
     <dependency>
       <groupId>io.dcmknife</groupId>
+      <artifactId>knife-server</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.dcmknife</groupId>
       <artifactId>knife-core</artifactId>
     </dependency>
     <dependency>

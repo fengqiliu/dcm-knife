@@ -16,11 +16,9 @@
   <description>Portable zips (jlink runtime + launchers) for win-x64 and linux-x64</description>
 
   <properties>
-    <!-- jdeps print-module-deps on knife-cli plus its runtime jars gives
-         java.base,java.desktop,java.naming,java.sql. jdk.crypto.ec (TLS curves) and
-         jdk.charsets (GBK, GB18030 and other extended charsets) are loaded reflectively,
-         so jdeps cannot see them. -->
-    <jlink.modules>java.base,java.desktop,java.naming,java.sql,jdk.crypto.ec,jdk.charsets</jlink.modules>
+    <!-- Jetty uses java.management and mounts classpath JAR resources through
+         jdk.zipfs. Keep jdk.crypto.ec for TLS and jdk.charsets for GBK/GB18030. -->
+    <jlink.modules>java.base,java.desktop,java.management,java.naming,java.sql,jdk.crypto.ec,jdk.charsets,jdk.zipfs</jlink.modules>
     <exec-maven-plugin.version>3.6.3</exec-maven-plugin.version>
     <maven-antrun-plugin.version>3.2.0</maven-antrun-plugin.version>
     <maven-assembly-plugin.version>3.8.0</maven-assembly-plugin.version>

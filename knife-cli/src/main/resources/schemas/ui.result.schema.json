@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["url"],
+  "properties": {
+    "url": { "type": "string", "pattern": "^http://127[.]0[.]0[.]1:[0-9]+$" }
+  },
+  "additionalProperties": false
+}

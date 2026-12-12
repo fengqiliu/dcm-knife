@@ -13,6 +13,7 @@
 
   <modules>
     <module>knife-core</module>
+    <module>knife-server</module>
     <module>knife-cli</module>
     <module>knife-dist</module>
   </modules>

@@ -1,0 +1,127 @@
+package io.dcmknife.server;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import io.dcmknife.core.config.AppPaths;
+import io.dcmknife.core.config.Node;
+import io.dcmknife.core.config.NodeStore;
+import io.dcmknife.core.config.SettingsStore;
+import io.dcmknife.core.diag.DiagnosisStore;
+import io.dcmknife.core.net.ScuConnector;
+import io.dcmknife.core.net.Timeouts;
+import io.dcmknife.core.result.ErrorCode;
+import io.dcmknife.core.result.KnifeException;
+import io.dcmknife.core.scu.EchoService;
+import io.javalin.Javalin;
+import io.javalin.http.Context;
+import io.javalin.http.ForbiddenResponse;
+import io.javalin.json.JavalinJackson;
+import java.io.IOException;
+import java.net.BindException;
+
+/** 便携工具的本地 HTTP 入口。文件和网络操作由 core 执行。 */
+public final class UiServer implements AutoCloseable {
+  private static final String LOOPBACK = "127.0.0.1";
+  private static final String NODES = "/api/nodes";
+  private static final ObjectMapper JSON = new ObjectMapper()
+      .registerModule(new JavaTimeModule())
+      .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+      .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+      .setSerializationInclusion(JsonInclude.Include.NON_NULL);
+
+  private final Javalin app;
+
+  public static UiServer start(AppPaths paths, int port) {
+    if (port < 0 || port > 65535) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "界面端口须在 0–65535 范围内");
+    }
+    try {
+      var server = new UiServer(paths);
+      server.app.start(LOOPBACK, port);
+      return server;
+    } catch (RuntimeException e) {
+      for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+        if (cause instanceof BindException) {
+          throw new KnifeException(ErrorCode.PORT_IN_USE, "界面端口 " + port, e);
+        }
+      }
+      throw new KnifeException(ErrorCode.IO_ERROR, "无法启动界面服务", e);
+    }
+  }
+
+  private UiServer(AppPaths paths) {
+    var nodes = new NodeStore(paths);
+    var settings = new SettingsStore(paths);
+    var reports = new DiagnosisStore(paths);
+    app = Javalin.create(cfg -> {
+      cfg.startup.showJavalinBanner = false;
+      cfg.http.maxRequestSize = 16_384L;
+      cfg.jsonMapper(new JavalinJackson(JSON, false));
+      cfg.staticFiles.add("/web");
+      cfg.routes.before("/api/*", this::checkApiRequest);
+      cfg.routes.exception(KnifeException.class, (error, ctx) -> {
+        int status = switch (error.code()) {
+          case NODE_NOT_FOUND -> 404;
+          case NODE_EXISTS -> 409;
+          case INVALID_ARGUMENT -> 400;
+          default -> 500;
+        };
+        ctx.status(status).json(error.toError());
+      });
+      cfg.routes.get(NODES, ctx -> ctx.json(nodes.list()));
+      cfg.routes.post(NODES, ctx -> ctx.status(201).json(nodes.add(body(ctx, Node.class), false)));
+      cfg.routes.put(NODES, ctx -> ctx.json(nodes.update(body(ctx, Node.class))));
+      cfg.routes.delete(NODES, ctx -> ctx.json(nodes.remove(body(ctx, NodeName.class).name())));
+      cfg.routes.post(NODES + "/echo", ctx -> {
+        String name = body(ctx, NodeName.class).name();
+        Node node = nodes.find(name).orElseThrow(() -> new KnifeException(ErrorCode.NODE_NOT_FOUND, name));
+        try (var connector = new ScuConnector(settings.load().localAet(), Timeouts.defaults(), false, reports)) {
+          ctx.json(new EchoService().echo(connector, node));
+        }
+      });
+    });
+  }
+
+  private void checkApiRequest(Context ctx) {
+    String authority = LOOPBACK + ":" + app.port();
+    String origin = ctx.header("Origin");
+    if (!authority.equals(ctx.header("Host")) || origin != null && !origin.equals("http://" + authority)) {
+      throw new ForbiddenResponse("请从 dcmknife 启动时显示的本机地址访问");
+    }
+    if (!"GET".equals(ctx.method().name()) && !"1".equals(ctx.header("X-Dcmknife-Request"))) {
+      throw new ForbiddenResponse("缺少本地界面请求标记");
+    }
+    ctx.header("Cache-Control", "no-store");
+  }
+
+  private static <T> T body(Context ctx, Class<T> type) {
+    try {
+      T value = JSON.readValue(ctx.bodyAsBytes(), type);
+      if (value != null) {
+        return value;
+      }
+    } catch (JsonProcessingException e) {
+      if (e.getCause() instanceof KnifeException argument) {
+        throw argument;
+      }
+    } catch (IOException e) {
+      throw new KnifeException(ErrorCode.IO_ERROR, "无法读取请求数据", e);
+    }
+    throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请求须包含有效的 JSON 对象");
+  }
+
+  private record NodeName(String name) {}
+
+  public String url() {
+    return "http://" + LOOPBACK + ":" + app.port();
+  }
+
+  @Override
+  public void close() {
+    app.stop();
+  }
+}

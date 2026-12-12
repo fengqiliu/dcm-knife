@@ -226,6 +226,7 @@ class AllCommandsContractTest {
         a("schema", "charset", "fix", "--events", "--format", "json"), null, 0));
     l.add(new Invocation("schema list", "schema", a("schema", "--list", "--format", "json"), null, 0));
     l.add(new Invocation("schema unknown", "schema", a("schema", "nosuch", "--format", "json"), null, 2));
+    l.add(new Invocation("ui invalid port", "ui", a("ui", "--no-open", "--port", "-1", "--format", "json"), null, 2));
     return l;
   }
 
@@ -264,8 +265,10 @@ class AllCommandsContractTest {
     assertThat(commands).isNotEmpty();
     var invocations = invocations();
     for (String c : commands) {
-      assertThat(invocations).as("命令 %s 的成功调用", c)
-          .anyMatch(i -> i.command().equals(c) && i.expectedExit() == 0);
+      if (!"ui".equals(c)) { // UiCommandTest 在独立生命周期内验证长期运行命令的成功契约。
+        assertThat(invocations).as("命令 %s 的成功调用", c)
+            .anyMatch(i -> i.command().equals(c) && i.expectedExit() == 0);
+      }
       assertThat(invocations).as("命令 %s 的失败调用", c)
           .anyMatch(i -> i.command().equals(c) && i.expectedExit() != 0);
     }

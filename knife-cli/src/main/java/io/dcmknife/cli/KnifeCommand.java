@@ -13,6 +13,7 @@ import io.dcmknife.cli.commands.NodeCommand;
 import io.dcmknife.cli.commands.SchemaCommand;
 import io.dcmknife.cli.commands.ScpCommand;
 import io.dcmknife.cli.commands.StoreCommand;
+import io.dcmknife.cli.commands.UiCommand;
 import io.dcmknife.cli.commands.VersionCommand;
 import java.io.PrintStream;
 import java.util.concurrent.Callable;
@@ -29,7 +30,7 @@ import picocli.CommandLine.Spec;
         CharsetCommand.class, EditCommand.class, AnonCommand.class,
         EchoCommand.class, ScpCommand.class, StoreCommand.class,
         FindCommand.class, MoveCommand.class, GetCommand.class,
-        CapabilitiesCommand.class, SchemaCommand.class})
+        CapabilitiesCommand.class, SchemaCommand.class, UiCommand.class})
 public final class KnifeCommand implements Callable<Integer> {
   private final PrintStream out;
   private final PrintStream err;

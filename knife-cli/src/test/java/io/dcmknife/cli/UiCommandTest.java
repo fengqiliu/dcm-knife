@@ -1,0 +1,107 @@
+package io.dcmknife.cli;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import io.dcmknife.testing.TestScp;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
+
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
+class UiCommandTest {
+  @TempDir Path home;
+
+  @Test
+  void servesNodeWorkflowAndSharesCliConfiguration() throws Exception {
+    var stdout = new ByteArrayOutputStream();
+    var stderr = new ByteArrayOutputStream();
+    var exit = new CompletableFuture<Integer>();
+    var args = new String[]{"ui", "--no-open", "--format", "json", "--home", home.toString()};
+    try (var out = new PrintStream(stdout, true, StandardCharsets.UTF_8);
+        var err = new PrintStream(stderr, true, StandardCharsets.UTF_8);
+        var peer = TestScp.start("ECHOSCP").withEcho();
+        var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
+      Thread ui = Thread.ofPlatform().daemon().start(() -> {
+        try {
+          exit.complete(Main.run(args, out, err));
+        } catch (Throwable e) {
+          exit.completeExceptionally(e);
+        }
+      });
+      try {
+        long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+        while (!stdout.toString(StandardCharsets.UTF_8).contains("\n") && !exit.isDone()
+            && System.nanoTime() < deadline) {
+          Thread.sleep(20);
+        }
+        JsonNode started = CliHarness.MAPPER.readTree(stdout.toByteArray());
+        assertThat(started).as(stderr.toString(StandardCharsets.UTF_8)).isNotNull();
+        assertThat(started.path("ok").asBoolean()).as(started.toString()).isTrue();
+        ContractAssertions.assertValid("ui", started);
+        String url = started.at("/result/url").asText();
+
+        var page = send(http, url, "GET", "/", null);
+        assertThat(page.statusCode()).isEqualTo(200);
+        assertThat(page.body()).contains("节点管理", "/assets/");
+        assertThat(json(send(http, url, "GET", "/api/nodes", null)).size()).isZero();
+
+        String node = """
+            {"name":"质控设备","aet":"ECHOSCP","host":"127.0.0.1","port":%d,"production":false}
+            """.formatted(peer.port());
+        assertThat(send(http, url, "POST", "/api/nodes", node).statusCode()).isEqualTo(201);
+        assertThat(send(http, url, "POST", "/api/nodes", node).statusCode()).isEqualTo(409);
+        var updated = send(http, url, "PUT", "/api/nodes", node.replace("false", "true"));
+        assertThat(updated.statusCode()).isEqualTo(200);
+        assertThat(json(updated).path("production").asBoolean()).isTrue();
+
+        var listed = CliHarness.withHome(home).run("node", "list", "--format", "json");
+        assertThat(listed.stdoutJson().at("/result/nodes/0/name").asText()).isEqualTo("质控设备");
+        assertThat(listed.stdoutJson().at("/result/nodes/0/production").asBoolean()).isTrue();
+
+        String name = "{\"name\":\"质控设备\"}";
+        JsonNode echo = json(send(http, url, "POST", "/api/nodes/echo", name));
+        assertThat(echo.path("ok").asBoolean()).as(echo.toString()).isTrue();
+        assertThat(echo.at("/status/hex").asText()).isEqualTo("0x0000");
+        try (var reports = Files.walk(home.resolve("logs/diagnosis"))) {
+          assertThat(reports.anyMatch(p -> p.toString().endsWith(".json"))).isTrue();
+        }
+        var foreign = HttpRequest.newBuilder(URI.create(url + "/api/nodes"))
+            .header("Origin", "http://other.test").GET().build();
+        assertThat(http.send(foreign, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+        assertThat(send(http, url, "DELETE", "/api/nodes", name).statusCode()).isEqualTo(200);
+        assertThat(send(http, url, "PUT", "/api/nodes", node).statusCode()).isEqualTo(404);
+        assertThat(json(send(http, url, "GET", "/api/nodes", null)).size()).isZero();
+      } finally {
+        ui.interrupt();
+        assertThat(exit.get(10, TimeUnit.SECONDS)).isZero();
+      }
+    }
+  }
+
+  private static HttpResponse<String> send(HttpClient http, String url, String method, String path, String body)
+      throws Exception {
+    var request = HttpRequest.newBuilder(URI.create(url + path))
+        .timeout(Duration.ofSeconds(10)).header("Content-Type", "application/json").header("X-Dcmknife-Request", "1")
+        .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body))
+        .build();
+    return http.send(request, HttpResponse.BodyHandlers.ofString());
+  }
+
+  private static JsonNode json(HttpResponse<String> response) throws Exception {
+    return CliHarness.MAPPER.readTree(response.body());
+  }
+}

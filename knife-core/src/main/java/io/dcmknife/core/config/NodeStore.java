@@ -53,6 +53,19 @@ public final class NodeStore {
     });
   }
 
+  public Node update(Node node) {
+    Node.validateName(node.name());
+    Path file = file();
+    return ConfigFiles.withWriteLock(file, () -> {
+      var nodes = read(file);
+      if (nodes.replace(node.name(), node) == null) {
+        throw new KnifeException(ErrorCode.NODE_NOT_FOUND, node.name());
+      }
+      save(file, nodes);
+      return node;
+    });
+  }
+
   private Path file() {
     return paths.config().resolve("nodes.json");
   }
