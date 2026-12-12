@@ -107,7 +107,7 @@ public final class QrIndex implements AutoCloseable {
 
   /**
    * 同步 {@code root} 下的全部文件：新增和变化的重新解析，消失的删除。每处理 {@value #BATCH} 个文件提交一次并回调进度，
-   * 结束时再回调一次（{@code done=true}）。{@code cancelled} 在批次之间检查，取消时已提交的批次保留，不删除记录。
+   * 结束时再回调一次（{@code done=true}）。{@code cancelled} 在读取每个文件前检查，取消时提交已解析的文件，不删除记录。
    */
   public IndexProgress sync(Path root, Consumer<IndexProgress> listener, BooleanSupplier cancelled) {
     long start = System.nanoTime();
@@ -120,7 +120,8 @@ public final class QrIndex implements AutoCloseable {
     } catch (IOException e) {
       throw new KnifeException(ErrorCode.IO_ERROR, "无法遍历目录 " + rootKey + "：" + e.getMessage(), e);
     }
-    if (walk.stopped) {
+    if (walk.stopped || cancelled.getAsBoolean()) {
+      write(walk.pending);
       return walk.progress(false);
     }
     List<Row> pending = walk.pending;
@@ -268,6 +269,10 @@ public final class QrIndex implements AutoCloseable {
 
     @Override
     public java.nio.file.FileVisitResult visitFile(Path f, java.nio.file.attribute.BasicFileAttributes attrs) {
+      if (cancelled.getAsBoolean()) {
+        stopped = true;
+        return java.nio.file.FileVisitResult.TERMINATE;
+      }
       if (!attrs.isRegularFile() || f.getFileName().toString().endsWith(".part")) {
         return java.nio.file.FileVisitResult.CONTINUE;
       }

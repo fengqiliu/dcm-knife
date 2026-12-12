@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import org.dcm4che3.data.Attributes;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -86,6 +87,66 @@ class DcmtkInteropIT {
     }
     try (Stream<Path> files = Files.walk(dir)) {
       return files.filter(Files::isRegularFile).count();
+    }
+  }
+
+  /** DCMTK 发起查询，从两份不同检查中选一份，核对独立接收端收到的实例。 */
+  @Test
+  void qrFindGetAndMove(@TempDir Path d) throws Exception {
+    var session = CliHarness.withHome(d.resolve("home"));
+    Path images = d.resolve("images");
+    var gen = session.run("gen", "--template", "builtin:CT", "--studies", "2",
+        "-o", images.toString(), "--format", "json");
+    assertThat(gen.exitCode()).as(gen.stdout()).isZero();
+    Path getDir = Files.createDirectory(d.resolve("get"));
+    Path moveDir = Files.createDirectory(d.resolve("move"));
+    Path matches = Files.createDirectory(d.resolve("find"));
+    int dest = TestScp.freePort();
+    assertThat(session.run("node", "add", "receiver", "DEST@127.0.0.1:" + dest).exitCode()).isZero();
+    Process receiver = startTool("storescp", "-aet", "DEST", "-od", moveDir.toString(), String.valueOf(dest));
+    try {
+      awaitListening(dest, receiver);
+      var qr = session.runAsync("scp", "qr", "--aet", "TESTQR", "--bind", "127.0.0.1", "--port", "0",
+          "--dir", images.toString(), "--duration", "60", "--max-associations", "3", "--format", "jsonl");
+      var started = qr.awaitEvent("scp_started");
+      assertThat(started.path("indexed").asInt()).isEqualTo(2);
+      String port = started.path("port").asText();
+      var find = runTool("findscu", "-S", "-aec", "TESTQR", "-X", "-od", matches.toString(),
+          "-k", "QueryRetrieveLevel=STUDY", "-k", "PatientID=TEST1", "-k", "StudyInstanceUID", "127.0.0.1", port);
+      assertThat(find.exitCode()).as(find.output()).isZero();
+      Attributes match = onlyDataset(matches);
+      String study = match.getString(org.dcm4che3.data.Tag.StudyInstanceUID);
+      assertThat(study).isNotBlank();
+      assertThat(match.getString(org.dcm4che3.data.Tag.PatientID)).isEqualTo("TEST1");
+      var get = runTool("getscu", "-S", "-aec", "TESTQR", "-od", getDir.toString(),
+          "-k", "QueryRetrieveLevel=STUDY", "-k", "StudyInstanceUID=" + study, "127.0.0.1", port);
+      assertThat(get.exitCode()).as(get.output()).isZero();
+      var move = runTool("movescu", "-S", "-aec", "TESTQR", "-aem", "DEST",
+          "-k", "QueryRetrieveLevel=STUDY", "-k", "StudyInstanceUID=" + study, "127.0.0.1", port);
+      assertThat(move.exitCode()).as(move.output()).isZero();
+      assertThat(qr.await(Duration.ofSeconds(20)).exitCode()).isZero();
+      String instance = onlyDataset(getDir).getString(org.dcm4che3.data.Tag.SOPInstanceUID);
+      assertThat(instance).isNotBlank();
+      var original = TestDicom.read(images.resolve(instance + ".dcm"));
+      assertThat(original.getString(org.dcm4che3.data.Tag.StudyInstanceUID)).isEqualTo(study);
+      for (Path target : List.of(getDir, moveDir)) {
+        var actual = onlyDataset(target);
+        assertThat(actual.getString(org.dcm4che3.data.Tag.SOPInstanceUID)).isEqualTo(instance);
+        assertThat(actual.getString(org.dcm4che3.data.Tag.PatientID)).isEqualTo("TEST1");
+        assertThat(actual.getBytes(org.dcm4che3.data.Tag.PixelData))
+            .isEqualTo(original.getBytes(org.dcm4che3.data.Tag.PixelData));
+      }
+    } finally {
+      receiver.destroy();
+      if (!receiver.waitFor(5, TimeUnit.SECONDS)) receiver.destroyForcibly();
+    }
+  }
+
+  private static Attributes onlyDataset(Path dir) throws IOException {
+    try (var stream = Files.list(dir)) {
+      var files = stream.filter(Files::isRegularFile).toList();
+      assertThat(files).hasSize(1);
+      return TestDicom.read(files.getFirst());
     }
   }
 
