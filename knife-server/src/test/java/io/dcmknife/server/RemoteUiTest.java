@@ -43,7 +43,8 @@ class RemoteUiTest {
   @Test
   void loginScopeTransferAndLogout(@TempDir Path home) throws Exception {
     var paths = AppPaths.resolve(home, null);
-    Path root = home.resolve("共享");
+    // 远程共享目录按真实路径比较，避免 Windows 8.3 短路径（如 ADMINI~1）造成误判
+    Path root = home.toRealPath().resolve("共享");
     try (var server = UiServer.start(paths, 0, "0.0.0.0", token, root);
         var http = HttpClient.newHttpClient()) {
       base = server.url();
