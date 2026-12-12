@@ -1,0 +1,282 @@
+package io.dcmknife.server;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.dcmknife.core.config.AppPaths;
+import io.dcmknife.core.config.Node;
+import io.dcmknife.core.config.NodeStore;
+import io.dcmknife.core.scp.StorageScp;
+import io.dcmknife.core.scp.StorageScpOptions;
+import io.dcmknife.testing.TestDicom;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.dcm4che3.data.Tag;
+import org.dcm4che3.data.VR;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class TaskApiTest {
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  @TempDir Path home;
+  @TempDir Path data;
+
+  private UiServer server;
+  private HttpClient http;
+  private StorageScp scp;
+  private NodeStore nodes;
+
+  @BeforeEach
+  void start() {
+    AppPaths paths = AppPaths.resolve(home, null);
+    server = UiServer.start(paths, 0);
+    http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+    scp = new StorageScp(new StorageScpOptions("RECV", "127.0.0.1", 0, data.resolve("recv"), Set.of(), Set.of(),
+        Set.of(), null), e -> { }, null);
+    scp.start();
+    nodes = new NodeStore(paths);
+    nodes.add(new Node("测试PACS", "RECV", "127.0.0.1", scp.port(), false, null, null), false);
+    nodes.add(new Node("生产PACS", "RECV", "127.0.0.1", scp.port(), true, null, null), false);
+  }
+
+  @AfterEach
+  void stop() {
+    http.close();
+    server.close();
+    scp.stop();
+  }
+
+  @Test
+  void storeSendsFilesAndReportsResult() throws Exception {
+    Path dir = cts("in", 3);
+
+    var started = post("/api/tasks/store", Map.of("node", "测试PACS", "inputs", List.of(dir.toString())));
+
+    assertThat(started.statusCode()).as(started.body()).isEqualTo(202);
+    JsonNode done = await(json(started).path("id").asText());
+    assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("SUCCEEDED");
+    assertThat(done.path("kind").asText()).isEqualTo("store");
+    assertThat(done.at("/result/succeeded").asInt()).isEqualTo(3);
+    assertThat(done.path("recent").size()).isEqualTo(3);
+    assertThat(done.path("associations").size()).isGreaterThanOrEqualTo(1);
+    assertThat(received()).isEqualTo(3);
+  }
+
+  @Test
+  void productionSendRequiresMatchingConfirmation() throws Exception {
+    Path dir = cts("in", 2);
+
+    var missing = post("/api/tasks/store", Map.of("node", "生产PACS", "inputs", List.of(dir.toString())));
+    assertThat(missing.statusCode()).isEqualTo(409);
+    assertThat(json(missing).path("code").asText()).isEqualTo("CONFIRMATION_REQUIRED");
+    var wrong = post("/api/tasks/store", Map.of("node", "生产PACS", "inputs", List.of(dir.toString()),
+        "confirmProduction", "测试PACS"));
+    assertThat(wrong.statusCode()).isEqualTo(409);
+    assertThat(json(wrong).path("code").asText()).isEqualTo("PRODUCTION_CONFIRMATION_MISMATCH");
+    assertThat(received()).isZero();
+    assertThat(json(get("/api/tasks")).size()).isZero();
+
+    var confirmed = post("/api/tasks/store", Map.of("node", "生产PACS", "inputs", List.of(dir.toString()),
+        "confirmProduction", "生产PACS"));
+    assertThat(confirmed.statusCode()).isEqualTo(202);
+    assertThat(await(json(confirmed).path("id").asText()).path("state").asText()).isEqualTo("SUCCEEDED");
+    assertThat(received()).isEqualTo(2);
+  }
+
+  @Test
+  void invalidStartLeavesNoTask() throws Exception {
+    Path dir = cts("in", 1);
+
+    assertThat(post("/api/tasks/store", Map.of("node", "不存在", "inputs", List.of(dir.toString()))).statusCode())
+        .isEqualTo(404);
+    assertThat(post("/api/tasks/store", Map.of("node", "测试PACS",
+        "inputs", List.of(data.resolve("none").toString()))).statusCode()).isEqualTo(404);
+    assertThat(post("/api/tasks/edit", Map.of("inputs", List.of(dir.toString()),
+        "sets", Map.of("(0010,0020):LO", "X"), "outputDir", dir.resolve("out").toString())).statusCode())
+        .isEqualTo(400);
+    assertThat(post("/api/tasks/edit", Map.of("inputs", List.of("relative"),
+        "sets", Map.of("(0010,0020):LO", "X"), "outputDir", data.resolve("out").toString())).statusCode())
+        .isEqualTo(400);
+    assertThat(json(get("/api/tasks")).size()).isZero();
+  }
+
+  @Test
+  void stopThenResumeStore() throws Exception {
+    Path dir = cts("in", 50);
+
+    String id = json(post("/api/tasks/store", Map.of("node", "测试PACS", "inputs", List.of(dir.toString()))))
+        .path("id").asText();
+    assertThat(post("/api/tasks/" + id + "/stop", Map.of()).statusCode()).isEqualTo(200);
+    JsonNode stopped = await(id);
+
+    assertThat(stopped.path("state").asText()).as(stopped.toString()).isEqualTo("STOPPED");
+    int sent = stopped.at("/result/succeeded").asInt();
+    assertThat(stopped.at("/result/notSent").asInt()).isEqualTo(50 - sent).isPositive();
+
+    Map<String, Object> resume = new HashMap<>();
+    resume.put("node", "测试PACS");
+    resume.put("inputs", List.of());
+    resume.put("resumeJobId", stopped.at("/result/jobId").asText());
+    JsonNode second = await(json(post("/api/tasks/store", resume)).path("id").asText());
+    assertThat(second.path("state").asText()).as(second.toString()).isEqualTo("SUCCEEDED");
+    assertThat(received()).isEqualTo(50);
+  }
+
+  @Test
+  void resumeTargetsTheJobNodeAndItsConfirmation() throws Exception {
+    Path dir = cts("in", 50);
+    String id = json(post("/api/tasks/store", Map.of("node", "生产PACS", "inputs", List.of(dir.toString()),
+        "confirmProduction", "生产PACS"))).path("id").asText();
+    post("/api/tasks/" + id + "/stop", Map.of());
+    JsonNode stopped = await(id);
+    String jobId = stopped.at("/result/jobId").asText();
+    long before = received();
+
+    var unconfirmed = post("/api/tasks/store", Map.of("resumeJobId", jobId));
+    assertThat(unconfirmed.statusCode()).as(unconfirmed.body()).isEqualTo(409);
+    assertThat(json(unconfirmed).path("code").asText()).isEqualTo("CONFIRMATION_REQUIRED");
+    var otherNode = post("/api/tasks/store", Map.of("resumeJobId", jobId, "node", "测试PACS"));
+    assertThat(otherNode.statusCode()).as(otherNode.body()).isEqualTo(400);
+    assertThat(received()).isEqualTo(before);
+
+    var confirmed = post("/api/tasks/store", Map.of("resumeJobId", jobId, "confirmProduction", "生产PACS"));
+    assertThat(confirmed.statusCode()).as(confirmed.body()).isEqualTo(202);
+    JsonNode done = await(json(confirmed).path("id").asText());
+    assertThat(done.at("/result/node/name").asText()).isEqualTo("生产PACS");
+    assertThat(received()).isEqualTo(50);
+  }
+
+  @Test
+  void sameJobCannotBeResumedTwiceAtOnce() throws Exception {
+    Path dir = cts("in", 200);
+    String id = json(post("/api/tasks/store", Map.of("node", "测试PACS", "inputs", List.of(dir.toString()))))
+        .path("id").asText();
+    post("/api/tasks/" + id + "/stop", Map.of());
+    String jobId = await(id).at("/result/jobId").asText();
+
+    var first = post("/api/tasks/store", Map.of("resumeJobId", jobId));
+    var second = post("/api/tasks/store", Map.of("resumeJobId", jobId));
+
+    assertThat(first.statusCode()).isEqualTo(202);
+    assertThat(second.statusCode()).as(second.body()).isEqualTo(409);
+    assertThat(json(second).path("code").asText()).isEqualTo("JOB_BUSY");
+    assertThat(await(json(first).path("id").asText()).path("state").asText()).isEqualTo("SUCCEEDED");
+    assertThat(received()).isEqualTo(200);
+  }
+
+  @Test
+  void batchEditWritesOutputs() throws Exception {
+    Path dir = cts("in", 3);
+    Path out = data.resolve("out");
+
+    JsonNode done = await(json(post("/api/tasks/edit", Map.of("inputs", List.of(dir.toString()),
+        "sets", Map.of("(0010,0020):LO", "B1"), "outputDir", out.toString()))).path("id").asText());
+
+    assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("SUCCEEDED");
+    assertThat(done.path("kind").asText()).isEqualTo("edit");
+    try (Stream<Path> files = Files.list(out)) {
+      assertThat(files.map(TestDicom::read).map(a -> a.getString(Tag.PatientID))).containsExactly("B1", "B1", "B1");
+    }
+  }
+
+  @Test
+  void anonReportsMappingFile() throws Exception {
+    Path dir = cts("in", 2);
+
+    JsonNode done = await(json(post("/api/tasks/anon", Map.of("inputs", List.of(dir.toString()),
+        "outputDir", data.resolve("anon").toString()))).path("id").asText());
+
+    assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("SUCCEEDED");
+    assertThat(Path.of(done.at("/result/mappingFile").asText())).exists();
+    try (Stream<Path> files = Files.walk(data.resolve("anon"))) {
+      assertThat(files.filter(Files::isRegularFile).map(TestDicom::read)
+          .map(a -> a.getString(Tag.PatientName))).hasSize(2).allMatch(n -> n.startsWith("ANON"));
+    }
+  }
+
+  @Test
+  void charsetFixBatch() throws Exception {
+    for (String name : List.of("a.dcm", "b.dcm")) {
+      TestDicom.writeRawText(data.resolve("in/" + name), "ISO_IR 100", Tag.PatientName, VR.PN,
+          "张三".getBytes(Charset.forName("GB18030")));
+    }
+    Path out = data.resolve("out");
+
+    JsonNode done = await(json(post("/api/tasks/charset-fix", Map.of("inputs", List.of(data.resolve("in").toString()),
+        "from", "gb18030", "to", "utf8", "outputDir", out.toString()))).path("id").asText());
+
+    assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("SUCCEEDED");
+    for (String name : List.of("a.dcm", "b.dcm")) {
+      var fixed = TestDicom.read(out.resolve(name));
+      assertThat(fixed.getString(Tag.SpecificCharacterSet)).isEqualTo("ISO_IR 192");
+      assertThat(fixed.getString(Tag.PatientName)).isEqualTo("张三");
+    }
+  }
+
+  @Test
+  void unknownTaskIs404() throws Exception {
+    assertThat(get("/api/tasks/nope").statusCode()).isEqualTo(404);
+  }
+
+  private Path cts(String name, int n) {
+    Path dir = data.resolve(name);
+    String study = TestDicom.newUid();
+    for (int i = 0; i < n; i++) {
+      TestDicom.ct().study(study).write(dir.resolve(String.format("%03d.dcm", i)));
+    }
+    return dir;
+  }
+
+  private long received() throws Exception {
+    if (!Files.exists(data.resolve("recv"))) {
+      return 0;
+    }
+    try (Stream<Path> files = Files.walk(data.resolve("recv"))) {
+      return files.filter(Files::isRegularFile).count();
+    }
+  }
+
+  private JsonNode await(String id) throws Exception {
+    long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+    JsonNode s = json(get("/api/tasks/" + id));
+    while ("RUNNING".equals(s.path("state").asText()) && System.nanoTime() < deadline) {
+      Thread.sleep(100);
+      s = json(get("/api/tasks/" + id));
+    }
+    return s;
+  }
+
+  private HttpResponse<String> get(String path) throws Exception {
+    return http.send(request(path).GET().build(), HttpResponse.BodyHandlers.ofString());
+  }
+
+  private HttpResponse<String> post(String path, Object body) throws Exception {
+    var request = request(path).header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(body))).build();
+    return http.send(request, HttpResponse.BodyHandlers.ofString());
+  }
+
+  private HttpRequest.Builder request(String path) {
+    return HttpRequest.newBuilder(URI.create(server.url() + path))
+        .timeout(Duration.ofSeconds(10)).header("X-Dcmknife-Request", "1");
+  }
+
+  private static JsonNode json(HttpResponse<String> response) throws Exception {
+    return MAPPER.readTree(response.body());
+  }
+}

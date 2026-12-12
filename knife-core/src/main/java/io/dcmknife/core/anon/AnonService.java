@@ -4,6 +4,7 @@ import io.dcmknife.core.config.AppPaths;
 import io.dcmknife.core.dicom.BatchRewriter;
 import io.dcmknife.core.dicom.PathNames;
 import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.result.BatchSummary;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
@@ -39,6 +40,10 @@ public class AnonService {
   public record AnonResult(BatchSummary summary, Path mappingFile) {}
 
   public AnonResult run(List<Path> inputs, AnonOptions opts, EventSink events) {
+    return run(inputs, opts, events, StopSignal.NEVER);
+  }
+
+  public AnonResult run(List<Path> inputs, AnonOptions opts, EventSink events, StopSignal stop) {
     var target = new BatchRewriter.Target(inputs, opts.outputDir(), false);
     Path mappingPath = opts.mappingFile() != null ? opts.mappingFile() : defaultMappingPath();
     Path out = opts.outputDir().toAbsolutePath().normalize();
@@ -54,7 +59,7 @@ public class AnonService {
     try (var mapping = new AnonMapping.Writer(mappingPath)) {
       BatchSummary summary = BatchRewriter.run(target,
           ds -> anonymize(ds, opts, deid, patientNumbers, mapping),
-          AnonService::outputPath, events);
+          AnonService::outputPath, events, stop);
       mapping.commit();
       return new AnonResult(summary, mapping.path());
     } catch (IOException e) {

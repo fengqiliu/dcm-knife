@@ -102,6 +102,29 @@ class BatchRewriterTest {
     assertThat(events.get(0).data()).containsEntry("backup", d.resolve("a.dcm.bak").toString());
   }
 
+  @Test
+  void stopSkipsRemainingFiles(@TempDir Path d) throws IOException {
+    for (int i = 0; i < 10; i++) {
+      TestDicom.ct().write(d.resolve(String.format("in/%02d.dcm", i)));
+    }
+    var stop = new io.dcmknife.core.event.StopSignal();
+    List<KnifeEvent> events = new ArrayList<>();
+
+    BatchSummary s = BatchRewriter.run(new BatchRewriter.Target(List.of(d.resolve("in")), d.resolve("out"), false),
+        SET_PATIENT_ID, (dir, rel, result) -> dir.resolve(rel), e -> {
+          events.add(e);
+          if (events.stream().filter(x -> x.event().equals("file_done")).count() == 3) {
+            stop.stop();
+          }
+        }, stop);
+
+    assertThat(s.succeeded()).isEqualTo(3);
+    try (var out = Files.list(d.resolve("out"))) {
+      assertThat(out.count()).isEqualTo(3);
+    }
+    assertThat(events.getLast().event()).isEqualTo("progress");
+  }
+
   /** 为目录建立另一个路径：先试符号链接，Windows 上无权限时改用目录联接（mklink /J，不需要管理员权限）。 */
   private static Path aliasOf(Path target, Path link) throws Exception {
     try {

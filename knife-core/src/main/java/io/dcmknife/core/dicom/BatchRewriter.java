@@ -1,6 +1,7 @@
 package io.dcmknife.core.dicom;
 
 import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.event.KnifeEvent;
 import io.dcmknife.core.result.BatchSummary;
 import io.dcmknife.core.result.BatchSummary.FileFailure;
@@ -70,16 +71,28 @@ public final class BatchRewriter {
 
   public static BatchSummary run(Target target, Transform transform, OutputNamer namer,
       EventSink events) {
-    checkOutputOutsideInputs(target);
+    return run(target, transform, namer, events, StopSignal.NEVER);
+  }
+
+  /** {@code stop} 被触发后不再处理后续文件，也不为它们记录结果；结束时照常发送最后一次 progress。 */
+  public static BatchSummary run(Target target, Transform transform, OutputNamer namer,
+      EventSink events, StopSignal stop) {
+    validate(target);
     long total;
     try (Stream<Path> files = DicomFiles.walk(target.inputs())) {
       total = files.count();
     }
     var collector = new BatchSummary.Collector();
     for (Path root : target.inputs()) {
+      if (stop.stopped()) {
+        break;
+      }
       boolean rootIsDir = Files.isDirectory(root);
       try (Stream<Path> files = DicomFiles.walk(List.of(root))) {
         for (Path file : (Iterable<Path>) files::iterator) {
+          if (stop.stopped()) {
+            break;
+          }
           Path relative = rootIsDir ? root.relativize(file) : file.getFileName();
           processOne(file, target, relative, transform, namer, events, collector);
           if (collector.done() % PROGRESS_EVERY == 0) {
@@ -174,7 +187,8 @@ public final class BatchRewriter {
         data("done", collector.done(), "total", (int) total, "failed", collector.failedCount())));
   }
 
-  private static void checkOutputOutsideInputs(Target target) {
+  /** 检查输出目录不在输入目录之内、也不会覆盖输入文件；不合法时报 {@code INVALID_ARGUMENT}。 */
+  public static void validate(Target target) {
     if (target.outputDir() == null) {
       return;
     }

@@ -1,0 +1,91 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { query, request } from './api.js'
+
+/**
+ * 浏览后端机器的文件。单选模式下点击文件触发 open；多选模式下用复选框选择文件或目录，v-model 为绝对路径数组。
+ */
+const props = defineProps({
+  multiple: { type: Boolean, default: false },
+  modelValue: { type: Array, default: () => [] },
+  active: { type: String, default: '' },
+})
+const emit = defineEmits(['open', 'update:modelValue'])
+
+const roots = ref([])
+const listing = ref(null)
+const pathInput = ref('')
+const problem = ref('')
+const chosen = computed(() => new Set(props.modelValue))
+
+async function browse(path) {
+  problem.value = ''
+  try {
+    listing.value = await request(query('/api/files', { path }))
+    pathInput.value = listing.value.path
+  } catch (error) {
+    problem.value = error.message
+  }
+}
+
+function toggle(path) {
+  const next = chosen.value.has(path) ? props.modelValue.filter(p => p !== path) : [...props.modelValue, path]
+  emit('update:modelValue', next)
+}
+
+function click(entry) {
+  if (entry.directory) browse(entry.path)
+  else if (props.multiple) toggle(entry.path)
+  else emit('open', entry.path)
+}
+
+defineExpose({ browse })
+
+onMounted(async () => {
+  try {
+    roots.value = await request('/api/files/roots')
+    if (roots.value.length) await browse(roots.value[0].path)
+  } catch (error) {
+    problem.value = error.message
+  }
+})
+</script>
+
+<template>
+  <section class="sheet browser" aria-label="文件浏览">
+    <div class="toolbar column">
+      <select aria-label="起始位置" @change="browse($event.target.value)">
+        <option v-for="root in roots" :key="root.path" :value="root.path">{{ root.label }}</option>
+      </select>
+      <form class="path-row" @submit.prevent="browse(pathInput)">
+        <input v-model="pathInput" aria-label="当前路径" class="mono" placeholder="输入绝对路径后回车">
+      </form>
+      <div class="picker-actions">
+        <button type="button" :disabled="!listing?.parent" @click="browse(listing.parent)">↑ 上一级</button>
+        <button v-if="multiple && listing" type="button" :disabled="chosen.has(listing.path)"
+          @click="toggle(listing.path)">选中当前目录</button>
+      </div>
+    </div>
+    <p v-if="problem" class="feedback failure" role="alert">{{ problem }}</p>
+    <p v-if="listing?.truncated" class="feedback">只显示前 2000 项，请输入更具体的路径。</p>
+    <ul v-if="listing" class="entries">
+      <li v-for="entry in listing.entries" :key="entry.path" :class="{ pickable: multiple }">
+        <input v-if="multiple" type="checkbox" :checked="chosen.has(entry.path)" :aria-label="'选择 ' + entry.name"
+          @change="toggle(entry.path)">
+        <button type="button" :class="{ active: entry.path === active || chosen.has(entry.path) }" @click="click(entry)">
+          <span aria-hidden="true">{{ entry.directory ? '▸' : '·' }}</span>{{ entry.name }}
+        </button>
+      </li>
+      <li v-if="!listing.entries.length" class="muted">空目录</li>
+    </ul>
+    <div v-if="multiple" class="chosen">
+      <strong>已选 {{ modelValue.length }} 项</strong>
+      <ul>
+        <li v-for="path in modelValue" :key="path">
+          <span class="mono">{{ path }}</span>
+          <button type="button" :aria-label="'移除 ' + path" @click="toggle(path)">×</button>
+        </li>
+      </ul>
+    </div>
+  </section>
+</template>

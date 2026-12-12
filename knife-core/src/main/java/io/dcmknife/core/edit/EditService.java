@@ -6,6 +6,7 @@ import io.dcmknife.core.charset.CharsetReport.Verdict;
 import io.dcmknife.core.dicom.BatchRewriter;
 import io.dcmknife.core.dicom.TagPath;
 import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.result.BatchSummary;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
@@ -22,11 +23,15 @@ public class EditService {
   private static final String DELIMITERS = "\\^=";
 
   public BatchSummary run(EditRequest req, EventSink events) {
+    return run(req, events, StopSignal.NEVER);
+  }
+
+  public BatchSummary run(EditRequest req, EventSink events, StopSignal stop) {
     if (req.sets().isEmpty() && req.deletes().isEmpty()) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请至少指定一个 --set 或 --del");
     }
     var target = new BatchRewriter.Target(req.inputs(), req.outputDir(), req.inPlace());
-    return BatchRewriter.run(target, ds -> apply(ds, req), events);
+    return BatchRewriter.run(target, ds -> apply(ds, req), (dir, rel, result) -> dir.resolve(rel), events, stop);
   }
 
   static Attributes apply(Attributes ds, EditRequest req) {

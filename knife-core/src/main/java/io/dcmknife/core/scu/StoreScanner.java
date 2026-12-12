@@ -3,6 +3,7 @@ package io.dcmknife.core.scu;
 import io.dcmknife.core.dicom.DicomFileInfo;
 import io.dcmknife.core.dicom.DicomFiles;
 import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.result.BatchSummary.FileFailure;
 import io.dcmknife.core.result.ErrorCode;
 import java.nio.file.Path;
@@ -17,10 +18,18 @@ public final class StoreScanner {
   public record ScanResult(List<StoreItem> items, List<FileFailure> skipped) {}
 
   public static ScanResult scan(List<Path> inputs, EventSink events) {
+    return scan(inputs, events, StopSignal.NEVER);
+  }
+
+  /** {@code stop} 被触发后不再读取后续文件头，返回已扫描的部分。 */
+  public static ScanResult scan(List<Path> inputs, EventSink events, StopSignal stop) {
     List<StoreItem> items = new ArrayList<>();
     List<FileFailure> skipped = new ArrayList<>();
     try (Stream<Path> files = DicomFiles.walk(inputs)) {
-      files.forEach(p -> {
+      for (Path p : (Iterable<Path>) files::iterator) {
+        if (stop.stopped()) {
+          break;
+        }
         DicomFileInfo info = DicomFiles.probe(p);
         if (!info.dicom()) {
           var e = ErrorCode.NOT_DICOM.toError(info.notDicomReason());
@@ -32,7 +41,7 @@ public final class StoreScanner {
           items.add(new StoreItem(p, info.sopClassUid(), info.sopInstanceUid(), info.transferSyntaxUid(),
               info.size()));
         }
-      });
+      }
     }
     return new ScanResult(items, skipped);
   }

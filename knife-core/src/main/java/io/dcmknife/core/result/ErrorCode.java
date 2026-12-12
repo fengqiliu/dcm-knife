@@ -39,6 +39,9 @@ public enum ErrorCode {
       3, "目标是生产节点，确认参数与节点名不一致", "加上 --confirm-production <节点名>，节点名必须与目标一致"),
   NO_PIXEL_DATA(1, "文件没有像素数据，无法生成缩略图", "这类文件（如结构化报告、KOS）本身不含图像"),
   PREVIEW_UNSUPPORTED(1, "此平台不支持该压缩格式预览", "不影响查看 tag、修改和发送；需要预览时可先用其他工具解压缩"),
+  STOPPED(1, "已按要求停止", "发送任务可用任务号继续；批处理可对未处理的文件重新运行"),
+  JOB_BUSY(2, "该发送任务正在继续发送中", "等它结束，或先停止正在运行的那个任务"),
+  TASK_NOT_FOUND(2, "任务不存在", "任务只保存在本次界面运行期间，请刷新任务列表"),
   TOO_MANY_FILES_FOR_JSON(2, "文件太多，不适合一次输出为 JSON", "改用 --format jsonl 逐行输出");
 
   private final int exitCode;
