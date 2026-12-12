@@ -38,7 +38,7 @@ watch(inputs, value => {
 })
 
 async function refresh() {
-  history.value = (await request('/api/tasks')).filter(t => t.kind !== 'store')
+  history.value = (await request('/api/tasks')).filter(t => !['store', 'move', 'get'].includes(t.kind))
 }
 
 function body() {

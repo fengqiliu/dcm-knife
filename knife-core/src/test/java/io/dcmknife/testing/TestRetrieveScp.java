@@ -10,6 +10,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -31,6 +34,7 @@ import org.dcm4che3.net.pdu.PresentationContext;
 import org.dcm4che3.net.service.BasicCGetSCP;
 import org.dcm4che3.net.service.BasicCMoveSCP;
 import org.dcm4che3.net.service.BasicRetrieveTask;
+import org.dcm4che3.net.service.DicomService;
 import org.dcm4che3.net.service.DicomServiceException;
 import org.dcm4che3.net.service.DicomServiceRegistry;
 import org.dcm4che3.net.service.InstanceLocator;
@@ -41,6 +45,30 @@ import org.dcm4che3.net.service.RetrieveTask;
  * C-GET 在请求方的同一关联上发送 C-STORE，只会使用请求方协商过的 SOP 类。
  */
 public final class TestRetrieveScp implements AutoCloseable {
+  private final AtomicInteger requestCount = new AtomicInteger();
+  private final AtomicInteger cancellations = new AtomicInteger();
+  private final CountDownLatch release = new CountDownLatch(1);
+  private volatile int pauseAt = -1;
+  private volatile String unreadable;
+
+  public TestRetrieveScp unreadableInstance(String uid) {
+    unreadable = uid;
+    return this;
+  }
+
+  /** 指定请求在第二个实例发送之前等待 C-CANCEL，保留真实的在途 C-STORE。 */
+  public TestRetrieveScp pauseUntilCancel(int request) {
+    pauseAt = request;
+    return this;
+  }
+
+  public int cancellations() {
+    return cancellations.get();
+  }
+
+  private final DicomServiceRegistry registry = new DicomServiceRegistry();
+  private final List<Attributes> moveKeys = new java.util.concurrent.CopyOnWriteArrayList<>();
+  private final List<Attributes> getKeys = new java.util.concurrent.CopyOnWriteArrayList<>();
   private final Device device = new Device("test-retrieve-scp");
   private final ApplicationEntity ae;
   private final Connection conn = new Connection();
@@ -67,7 +95,7 @@ public final class TestRetrieveScp implements AutoCloseable {
     device.addConnection(conn);
     device.addApplicationEntity(ae);
     ae.addConnection(conn);
-    var registry = new DicomServiceRegistry();
+
     registry.addDicomService(new Move());
     registry.addDicomService(new Get());
     device.setDimseRQHandler(registry);
@@ -85,6 +113,19 @@ public final class TestRetrieveScp implements AutoCloseable {
       throw new IllegalStateException(e);
     }
     return scp;
+  }
+
+  public TestRetrieveScp withService(DicomService service) {
+    registry.addDicomService(service);
+    return this;
+  }
+
+  public List<Attributes> moveKeys() {
+    return List.copyOf(moveKeys);
+  }
+
+  public List<Attributes> getKeys() {
+    return List.copyOf(getKeys);
   }
 
   public int port() {
@@ -110,6 +151,7 @@ public final class TestRetrieveScp implements AutoCloseable {
     @Override
     protected RetrieveTask calculateMatches(Association as, PresentationContext pc, Attributes rq,
         Attributes keys) throws DicomServiceException {
+      moveKeys.add(new Attributes(keys));
       String dest = rq.getString(Tag.MoveDestination);
       Node target = moveDestinations.get(dest);
       if (target == null) {
@@ -149,19 +191,33 @@ public final class TestRetrieveScp implements AutoCloseable {
     @Override
     protected RetrieveTask calculateMatches(Association as, PresentationContext pc, Attributes rq,
         Attributes keys) {
+      getKeys.add(new Attributes(keys));
       return new InMemoryTask(Dimse.C_GET_RQ, as, pc, rq, List.copyOf(instances), as);
     }
   }
 
   /** 把文件整个读进内存再发送：失败的子操作不会留下打开的文件句柄（Windows 上会让临时目录删不掉）。 */
-  private static final class InMemoryTask extends BasicRetrieveTask<InstanceLocator> {
+  private final class InMemoryTask extends BasicRetrieveTask<InstanceLocator> {
+    final int number = requestCount.incrementAndGet();
+    int sent;
+
+    @Override
+    public void onCancelRQ(Association as) {
+      super.onCancelRQ(as);
+      cancellations.incrementAndGet();
+      release.countDown();
+    }
+
     InMemoryTask(Dimse rq, Association rqas, PresentationContext pc, Attributes rqCmd,
         List<InstanceLocator> insts, Association storeas) {
       super(rq, rqas, pc, rqCmd, insts, storeas);
+      setSendPendingRSP(pauseAt > 0);
     }
 
     @Override
     protected DataWriter createDataWriter(InstanceLocator inst, String tsuid) throws Exception {
+      if (inst.iuid.equals(unreadable)) throw new IOException("模拟影像读取失败");
+      if (number == pauseAt && ++sent == 2) release.await(20, TimeUnit.SECONDS);
       try (var in = new DicomInputStream(inst.getFile())) {
         in.setIncludeBulkData(DicomInputStream.IncludeBulkData.YES);
         return new DataWriterAdapter(in.readDataset());

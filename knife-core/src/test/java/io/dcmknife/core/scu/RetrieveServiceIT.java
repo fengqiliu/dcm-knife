@@ -28,7 +28,13 @@ import java.util.stream.Stream;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.UID;
 import org.dcm4che3.data.VR;
+import org.dcm4che3.data.Attributes;
+import org.dcm4che3.net.Association;
+import org.dcm4che3.net.pdu.PresentationContext;
+import org.dcm4che3.net.service.BasicCGetSCP;
+import org.dcm4che3.net.service.RetrieveTask;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -233,6 +239,46 @@ class RetrieveServiceIT {
     assertThat(s.category()).isEqualTo(Category.WARNING);
     assertThat(s.messageZh()).contains("子操作").doesNotContain("数据元素");
     assertThat(RetrieveService.explain(0xA801).messageZh()).contains("目标 AE");
+  }
+
+  @Test
+  @Timeout(10)
+  void peerAbortDoesNotReportSuccess() throws Exception {
+    checkMissingFinalResponse(true);
+  }
+
+  @Test
+  @Timeout(10)
+  void silentPeerHitsRetrieveTimeout() throws Exception {
+    checkMissingFinalResponse(false);
+  }
+
+  private void checkMissingFinalResponse(boolean abort) throws Exception {
+    var received = new java.util.concurrent.CountDownLatch(1);
+    var peer = new BasicCGetSCP(UID.StudyRootQueryRetrieveInformationModelGet) {
+      @Override
+      protected RetrieveTask calculateMatches(Association as, PresentationContext pc, Attributes rq, Attributes keys) {
+        return new RetrieveTask() {
+          public void onCancelRQ(Association association) {}
+
+          public void run() {
+            received.countDown();
+            if (abort) as.abort();
+          }
+        };
+      }
+    };
+    var timeouts = new Timeouts(2000, 2000, 2000, 500, 1000);
+    try (var scp = io.dcmknife.testing.TestScp.start("PACS").withService(peer);
+        var connector = new ScuConnector("DCMKNIFE", timeouts, false, null)) {
+      var result = new RetrieveService().get(connector,
+          request(node(scp.port()), null, t.resolve("out"), null, List.of()), events::add);
+      assertThat(received.getCount()).isZero();
+      assertThat(result.finalStatus()).isNull();
+      assertThat(result.error()).isNotNull();
+      assertThat(result.report().error()).isNotNull();
+      assertThat(result.storedFiles()).isEmpty();
+    }
   }
 
   @Test

@@ -6,11 +6,13 @@ import { query, request, upload } from './api.js'
  * 浏览后端机器的文件。单选模式下点击文件触发 open；多选模式下用复选框选择文件或目录，v-model 为绝对路径数组。
  */
 const props = defineProps({
+  directoryOnly: Boolean,
+  initialDir: String,
   multiple: { type: Boolean, default: false },
   modelValue: { type: Array, default: () => [] },
   active: { type: String, default: '' },
 })
-const emit = defineEmits(['open', 'update:modelValue'])
+const emit = defineEmits(['open', 'update:modelValue', 'choose'])
 
 const input = ref(null)
 const busy = ref(false)
@@ -70,6 +72,7 @@ async function download() {
 
 const roots = ref([])
 const listing = ref(null)
+const entries = computed(() => props.directoryOnly ? listing.value.entries.filter(e => e.directory) : listing.value.entries)
 const pathInput = ref('')
 const problem = ref('')
 const chosen = computed(() => new Set(props.modelValue))
@@ -101,7 +104,7 @@ defineExpose({ browse })
 onMounted(async () => {
   try {
     roots.value = await request('/api/files/roots')
-    if (roots.value.length) await browse(roots.value[0].path)
+    if (roots.value.length) await browse(props.initialDir || roots.value[0].path)
   } catch (error) {
     problem.value = error.message
   }
@@ -118,9 +121,10 @@ onMounted(async () => {
         <input v-model="pathInput" aria-label="当前路径" class="mono" placeholder="输入绝对路径后回车">
       </form>
       <div class="picker-actions">
-        <input ref="input" type="file" multiple hidden @change="receive">
-        <button type="button" :disabled="busy || !listing" @click="input.click()">上传 DICOM</button>
-        <button type="button" :disabled="busy || !downloads.length" @click="download">下载已选（{{ downloads.length }}）</button>
+        <button v-if="directoryOnly" type="button" :disabled="!listing" @click="emit('choose', listing.path)">使用当前目录</button>
+        <input v-if="!directoryOnly" ref="input" type="file" multiple hidden @change="receive">
+        <button v-if="!directoryOnly" type="button" :disabled="busy || !listing" @click="input.click()">上传 DICOM</button>
+        <button v-if="!directoryOnly" type="button" :disabled="busy || !downloads.length" @click="download">下载已选（{{ downloads.length }}）</button>
         <button type="button" :disabled="!listing?.parent" @click="browse(listing.parent)">↑ 上一级</button>
         <button v-if="multiple && listing" type="button" :disabled="chosen.has(listing.path)"
           @click="toggle(listing.path)">选中当前目录</button>
@@ -130,7 +134,7 @@ onMounted(async () => {
     <p v-if="problem" class="feedback failure" role="alert">{{ problem }}</p>
     <p v-if="listing?.truncated" class="feedback">只显示前 2000 项，请输入更具体的路径。</p>
     <ul v-if="listing" class="entries">
-      <li v-for="entry in listing.entries" :key="entry.path" class="pickable">
+      <li v-for="entry in entries" :key="entry.path" class="pickable">
         <input v-if="multiple" type="checkbox" :checked="chosen.has(entry.path)" :aria-label="'选择 ' + entry.name"
           @change="toggle(entry.path)">
         <input v-else-if="!entry.directory" v-model="checked" type="checkbox" :value="entry.path"
@@ -139,7 +143,7 @@ onMounted(async () => {
           <span aria-hidden="true">{{ entry.directory ? '▸' : '·' }}</span>{{ entry.name }}
         </button>
       </li>
-      <li v-if="!listing.entries.length" class="muted">空目录</li>
+      <li v-if="!entries.length" class="muted">空目录</li>
     </ul>
     <div v-if="multiple" class="chosen">
       <strong>已选 {{ modelValue.length }} 项</strong>
