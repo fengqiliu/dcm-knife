@@ -1,6 +1,7 @@
 #!/bin/sh
 # Smoke test for a linux-x64 package: unzip into a path with Chinese characters and spaces,
-# run "version", start "scp store" on a free port and "echo" it.
+# run "version", start "scp store" on a free port and "echo" it, then index with "scp qr --reindex-only"
+# and check (via /proc/<pid>/maps) that SQLite loaded its native library from lib/native, not from /tmp.
 #
 # Usage:   sh smoke.sh <dcmknife-<ver>-linux-x64.zip>
 # Docker:  docker run --rm -v <knife-dist/target>:/w -v <knife-dist/scripts>:/s eclipse-temurin:21-jre \
@@ -38,6 +39,7 @@ DK=${DK%/}
 [ -x "$DK/dcmknife" ] || fail "launcher is not executable: $DK/dcmknife"
 [ -x "$DK/runtime/bin/java" ] || fail "runtime/bin/java is not executable"
 for d in config data logs; do [ -d "$DK/$d" ] || fail "missing directory $d"; done
+[ -f "$DK/lib/native/libsqlitejdbc.so" ] || fail "missing lib/native/libsqlitejdbc.so"
 
 # 1. version
 "$DK/dcmknife" version --format json >"$WORK/version.out" 2>"$WORK/version.err" \
@@ -60,6 +62,12 @@ while [ $i -lt 30 ]; do
 done
 [ -n "$PORT" ] || fail "scp_started event not seen: $(cat "$WORK/scp.err")"
 
+# scp store has opened data/index.db by now: SQLite must come from lib/native, not an extracted copy in /tmp
+if [ -r "/proc/$SCP_PID/maps" ]; then
+  grep -q "$DK/lib/native/libsqlitejdbc.so" "/proc/$SCP_PID/maps" \
+    || fail "sqlite native library not loaded from lib/native: $(grep sqlitejdbc "/proc/$SCP_PID/maps" | head -n 1)"
+fi
+
 # 3. echo it
 "$DK/dcmknife" echo "DCMKNIFE@127.0.0.1:$PORT" --format json >"$WORK/echo.out" 2>"$WORK/echo.err" \
   || fail "echo exited with $? ($(cat "$WORK/echo.out"))"
@@ -71,5 +79,11 @@ wait "$SCP_PID" || rc=$?
 SCP_PID=""
 [ "$rc" -eq 0 ] || fail "scp store exited with $rc ($(cat "$WORK/scp.err"))"
 tail -n 1 "$WORK/scp.out" | grep -q '"ok":true' || fail "scp store final result is not ok: $(tail -n 1 "$WORK/scp.out")"
+
+# 5. QR index (SQLite) with the bundled native library
+"$DK/dcmknife" scp qr --reindex-only --format json >"$WORK/qr.out" 2>"$WORK/qr.err" \
+  || fail "scp qr --reindex-only exited with $? ($(cat "$WORK/qr.err"))"
+grep -q '"ok":true' "$WORK/qr.out" || fail "scp qr did not report ok: $(cat "$WORK/qr.out")"
+[ -f "$DK/data/index.db" ] || fail "data/index.db was not created"
 
 echo "SMOKE OK"

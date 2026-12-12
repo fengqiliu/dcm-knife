@@ -193,4 +193,8 @@
 
 ## 验证记录
 
-（每个 Task 完成后补充：测试数量、跳过原因、Edge 回环结果、规模实测数值。）
+- `mvn -B -ntp verify`（Git Bash，Windows 11）：knife-core 单元 234、集成 62，knife-server 55，knife-cli 147，全部通过，无跳过。
+- 规模（`-Pscale`，`-Xmx256m`，NVMe 笔记本）：生成 100,000 个合成 CT 用时 448 秒；首次索引 115 秒；再次同步（全部未变）8.8 秒；STUDY 级日期范围查询 154 ms，返回 84 条。
+- 打包：`mvn -Pdist -DskipTests package` 后 `smoke.cmd`（win-x64）与 Docker `eclipse-temurin:21-jre` 中的 `smoke.sh`（linux-x64）均输出 SMOKE OK。另做反向验证：不带 `-Dorg.sqlite.lib.path` 时 Windows 在 TMP 中留下 `sqlite-*.dll`、Linux 的 `/proc/<pid>/maps` 指向 `/tmp/sqlite-*.so`；经启动脚本运行时均从 `lib/native` 加载。
+- 界面：Chrome 扩展未连接，未做浏览器内的视觉检查。改为在运行中的 `dcmknife ui` 上调用页面使用的同一组接口：启动 Storage（DEST）和 QR，经“查询与获取”接口对 QR 做 STUDY 查询得到 2 个检查，C-MOVE 3/3 到 DEST，C-GET 2/2，QR 卡片事件记录显示对应的“获取”条目。
+- 未做：真实 PACS/第三方设备对本 QR SCP 的互操作验收（如 DCMTK findscu/movescu）。

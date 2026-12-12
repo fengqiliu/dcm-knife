@@ -1,6 +1,7 @@
 @echo off
 rem Smoke test for a win-x64 package: unzip into a path with Chinese characters and spaces,
-rem run "version", start "scp store" on a free port and "echo" it.
+rem run "version", start "scp store" on a free port and "echo" it, then index with "scp qr --reindex-only"
+rem and check that SQLite loaded its native library from lib\native instead of extracting it to a temp directory.
 rem
 rem Usage:  smoke.cmd <dcmknife-<ver>-win-x64.zip>
 rem Prints "SMOKE OK" and exits 0 on success.
@@ -36,6 +37,7 @@ if not exist "%DK%\runtime\bin\java.exe" goto :fail_layout
 if not exist "%DK%\config\.keep" goto :fail_layout
 if not exist "%DK%\data\.keep" goto :fail_layout
 if not exist "%DK%\logs\.keep" goto :fail_layout
+if not exist "%DK%\lib\native\sqlitejdbc.dll" goto :fail_layout
 
 rem 2. version
 call "%DK%\dcmknife.cmd" version --format json > "%WORK%\version.out" 2> "%WORK%\version.err"
@@ -72,6 +74,18 @@ goto :wait_scp
 :scp_done
 findstr /r /c:"ok.:true" "%WORK%\scp.out" >nul || goto :fail_scp
 
+rem 6. QR index (SQLite) with the bundled native library. TMP and TEMP point at an empty directory
+rem    for this call: without -Dorg.sqlite.lib.path the driver would extract sqlitejdbc.dll there.
+mkdir "%ROOT%\tmp"
+setlocal
+set "TMP=%ROOT%\tmp"
+set "TEMP=%ROOT%\tmp"
+call "%DK%\dcmknife.cmd" scp qr --reindex-only --format json > "%WORK%\qr.out" 2> "%WORK%\qr.err"
+endlocal
+findstr /r /c:"ok.:true" "%WORK%\qr.out" >nul || goto :fail_qr
+if not exist "%DK%\data\index.db" goto :fail_qr
+if exist "%ROOT%\tmp\sqlite-*" goto :fail_sqlite_tmp
+
 rem let the JVM release its files, then clean up
 ping -n 3 127.0.0.1 >nul
 rmdir /s /q "%ROOT%" >nul 2>&1
@@ -98,4 +112,10 @@ echo SMOKE FAIL: echo to port %PORT% did not succeed (see %WORK%\echo.out and ec
 exit /b 1
 :fail_scp
 echo SMOKE FAIL: scp store did not finish ok (see %WORK%\scp.out and scp.err) 1>&2
+exit /b 1
+:fail_qr
+echo SMOKE FAIL: scp qr --reindex-only did not succeed (see %WORK%\qr.out and qr.err) 1>&2
+exit /b 1
+:fail_sqlite_tmp
+echo SMOKE FAIL: sqlite native library was extracted to the temp directory instead of lib\native 1>&2
 exit /b 1
