@@ -57,21 +57,16 @@ public final class UiServer implements AutoCloseable {
     var nodes = new NodeStore(paths);
     var settings = new SettingsStore(paths);
     var reports = new DiagnosisStore(paths);
+    var files = new FileApi(paths);
     app = Javalin.create(cfg -> {
       cfg.startup.showJavalinBanner = false;
       cfg.http.maxRequestSize = 16_384L;
       cfg.jsonMapper(new JavalinJackson(JSON, false));
       cfg.staticFiles.add("/web");
       cfg.routes.before("/api/*", this::checkApiRequest);
-      cfg.routes.exception(KnifeException.class, (error, ctx) -> {
-        int status = switch (error.code()) {
-          case NODE_NOT_FOUND -> 404;
-          case NODE_EXISTS -> 409;
-          case INVALID_ARGUMENT -> 400;
-          default -> 500;
-        };
-        ctx.status(status).json(error.toError());
-      });
+      cfg.routes.exception(KnifeException.class,
+          (error, ctx) -> ctx.status(statusOf(error.code())).json(error.toError()));
+      files.register(cfg);
       cfg.routes.get(NODES, ctx -> ctx.json(nodes.list()));
       cfg.routes.post(NODES, ctx -> ctx.status(201).json(nodes.add(body(ctx, Node.class), false)));
       cfg.routes.put(NODES, ctx -> ctx.json(nodes.update(body(ctx, Node.class))));
@@ -98,7 +93,17 @@ public final class UiServer implements AutoCloseable {
     ctx.header("Cache-Control", "no-store");
   }
 
-  private static <T> T body(Context ctx, Class<T> type) {
+  static int statusOf(ErrorCode code) {
+    return switch (code) {
+      case NODE_NOT_FOUND, FILE_NOT_FOUND -> 404;
+      case NODE_EXISTS -> 409;
+      case INVALID_ARGUMENT -> 400;
+      case NOT_DICOM, NO_PIXEL_DATA, PREVIEW_UNSUPPORTED, SKIPPED_DICOMDIR -> 422;
+      default -> 500;
+    };
+  }
+
+  static <T> T body(Context ctx, Class<T> type) {
     try {
       T value = JSON.readValue(ctx.bodyAsBytes(), type);
       if (value != null) {
