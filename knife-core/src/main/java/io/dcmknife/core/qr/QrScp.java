@@ -48,6 +48,9 @@ public final class QrScp extends ScpBase {
   private final MoveDestinations destinations;
   private volatile QrQuery query;
   private volatile long indexed;
+  /** 停止请求：索引同步在批次之间检查；之后不再开始监听。 */
+  private volatile boolean stopping;
+  private final Object lifecycle = new Object();
 
   public QrScp(QrScpOptions opts, QrIndex index, MoveDestinations destinations, EventSink events,
       DiagnosisStore store) {
@@ -68,13 +71,28 @@ public final class QrScp extends ScpBase {
     registry.addDicomService(new Get());
   }
 
-  /** 先同步索引，再开始监听。 */
+  /** 先同步索引，再开始监听。同步期间调用 {@link #stop()} 时在下一个批次结束后返回，不再监听。 */
   @Override
   public void start() {
-    index.sync(opts.dir(), p -> events.emit(KnifeEvent.of("index_progress", progress(p))), () -> false);
+    if (stopping) {
+      return;
+    }
+    index.sync(opts.dir(), p -> events.emit(KnifeEvent.of("index_progress", progress(p))), () -> stopping);
     indexed = index.count(opts.dir());
     query = new QrQuery(index, opts.dir());
-    super.start();
+    synchronized (lifecycle) {
+      if (!stopping) {
+        super.start();
+      }
+    }
+  }
+
+  @Override
+  public void stop() {
+    stopping = true;
+    synchronized (lifecycle) {
+      super.stop();
+    }
   }
 
   @Override

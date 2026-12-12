@@ -49,7 +49,7 @@ class RemoteUiTest {
         var http = HttpClient.newHttpClient()) {
       base = server.url();
       client = http;
-      for (String api : List.of("/files/roots", "/diagnosis", "/nodes", "/tasks", "/scp/store")) {
+      for (String api : List.of("/files/roots", "/diagnosis", "/nodes", "/tasks", "/scp/store", "/scp/qr")) {
         assertThat(send(api, null).statusCode()).as(api).isEqualTo(401);
       }
       assertThat(send("/query/find", Map.of()).statusCode()).isEqualTo(401);

@@ -13,6 +13,7 @@ import ScpPanel from './ScpPanel.vue'
     <div class="listeners">
       <ScpPanel kind="store" title="Storage · 模拟 PACS 收图" />
       <ScpPanel kind="mwl" title="MWL · 模拟 RIS 工作列表" />
+      <ScpPanel kind="qr" title="QR · 模拟 PACS 查询和获取" />
     </div>
   </main>
 </template>

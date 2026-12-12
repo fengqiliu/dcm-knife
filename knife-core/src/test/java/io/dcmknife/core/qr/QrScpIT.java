@@ -117,6 +117,16 @@ class QrScpIT {
   }
 
   @Test
+  void stopBeforeListeningSkipsBind() {
+    scp = new QrScp(new QrScpOptions("QRSCP", "127.0.0.1", 0, dir, Set.of()), index,
+        new MoveDestinations(new NodeStore(paths)), events::add, null);
+    scp.stop();
+    scp.start();
+    assertThat(scp.port()).isZero();
+    assertThat(events).extracting(KnifeEvent::event).doesNotContain("scp_started");
+  }
+
+  @Test
   void findAllLevelsStudyRootAndPatientRoot() {
     start();
     var find = new FindService();
