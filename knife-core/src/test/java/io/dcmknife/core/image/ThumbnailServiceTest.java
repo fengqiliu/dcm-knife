@@ -73,8 +73,11 @@ class ThumbnailServiceTest {
         UID.JPEG2000, new byte[] {(byte) 0xFF, 0x4F, (byte) 0xFF, 0x51});
 
     assertThatThrownBy(() -> service.png(file, 256))
-        .isInstanceOfSatisfying(KnifeException.class,
-            e -> assertThat(e.code()).isEqualTo(ErrorCode.PREVIEW_UNSUPPORTED));
+        .isInstanceOfSatisfying(KnifeException.class, e -> {
+          assertThat(e.code()).isEqualTo(ErrorCode.PREVIEW_UNSUPPORTED);
+          assertThat(e.toError().message())
+              .isEqualTo("此平台不支持该压缩格式预览：JPEG 2000 Image Compression（1.2.840.10008.1.2.4.91）");
+        });
   }
 
   @Test

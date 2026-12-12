@@ -107,7 +107,7 @@ public final class ThumbnailService {
 
   private static KnifeException unsupported(String ts) {
     return new KnifeException(ErrorCode.PREVIEW_UNSUPPORTED,
-        "此平台不支持该压缩格式预览：" + UID.nameOf(ts) + "（" + ts + "）");
+        UID.nameOf(ts) + "（" + ts + "）");
   }
 
   private static ImageReader dicomReader() {
