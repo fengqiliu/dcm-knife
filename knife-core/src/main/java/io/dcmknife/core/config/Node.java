@@ -32,7 +32,7 @@ public record Node(String name, String aet, String host, int port,
     }
   }
 
-  static void validateAet(String aet) {
+  public static void validateAet(String aet) {
     if (aet == null || aet.isBlank() || aet.length() > 16 || aet.indexOf('\\') >= 0
         || aet.chars().anyMatch(Character::isISOControl)) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "AE Title 须为 1–16 个字符，不能全为空格或包含反斜杠和控制字符");

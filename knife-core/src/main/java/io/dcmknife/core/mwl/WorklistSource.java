@@ -66,7 +66,10 @@ public final class WorklistSource {
   }
 
   private List<WorklistEntry> load() throws IOException {
-    String text = Files.readString(file, StandardCharsets.UTF_8);
+    return parse(Files.readString(file, StandardCharsets.UTF_8));
+  }
+
+  List<WorklistEntry> parse(String text) throws IOException {
     if (text.startsWith("﻿")) {
       text = text.substring(1);
     }
@@ -76,12 +79,25 @@ public final class WorklistSource {
     }
     if (name.endsWith(".json")) {
       try {
-        return JSON.readValue(text, new TypeReference<List<WorklistEntry>>() {});
+        List<WorklistEntry> entries = JSON.readerFor(new TypeReference<List<WorklistEntry>>() {})
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(text);
+        if (entries == null || entries.stream().anyMatch(java.util.Objects::isNull)) {
+          throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "工作列表须为不含 null 的对象数组：" + file);
+        }
+        return entries;
       } catch (JsonProcessingException e) {
         throw invalid(e);
       }
     }
     throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "工作列表数据文件只支持 .json 或 .csv：" + file);
+  }
+
+  byte[] encode(List<WorklistEntry> entries) throws IOException {
+    if (file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".csv")) {
+      CsvSchema schema = CSV.schemaFor(WorklistEntry.class).withHeader();
+      return CSV.writer(schema).writeValueAsBytes(entries);
+    }
+    return JSON.writeValueAsBytes(entries);
   }
 
   private List<WorklistEntry> loadCsv(String text) throws IOException {

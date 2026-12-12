@@ -39,6 +39,7 @@ public final class UiServer implements AutoCloseable {
 
   private final Javalin app;
   private final TaskRegistry tasks = new TaskRegistry();
+  private final ScpApi scps;
 
   public static UiServer start(AppPaths paths, int port) {
     if (port < 0 || port > 65535) {
@@ -62,6 +63,7 @@ public final class UiServer implements AutoCloseable {
     var nodes = new NodeStore(paths);
     var settings = new SettingsStore(paths);
     var reports = new DiagnosisStore(paths);
+    scps = new ScpApi(paths, reports);
     var files = new FileApi(paths);
     var taskApi = new TaskApi(paths, tasks);
     app = Javalin.create(cfg -> {
@@ -74,6 +76,7 @@ public final class UiServer implements AutoCloseable {
           (error, ctx) -> ctx.status(statusOf(error.code())).json(error.toError()));
       files.register(cfg);
       taskApi.register(cfg);
+      scps.register(cfg);
       cfg.routes.get(NODES, ctx -> ctx.json(nodes.list()));
       cfg.routes.post(NODES, ctx -> ctx.status(201).json(nodes.add(body(ctx, Node.class), false)));
       cfg.routes.put(NODES, ctx -> ctx.json(nodes.update(body(ctx, Node.class))));
@@ -104,7 +107,7 @@ public final class UiServer implements AutoCloseable {
     return switch (code) {
       case NODE_NOT_FOUND, FILE_NOT_FOUND, TASK_NOT_FOUND, JOB_NOT_FOUND -> 404;
       case CONFIRMATION_REQUIRED, PRODUCTION_CONFIRMATION_MISMATCH, JOB_BUSY -> 409;
-      case NODE_EXISTS -> 409;
+      case NODE_EXISTS, PORT_IN_USE -> 409;
       case INVALID_ARGUMENT -> 400;
       case NOT_DICOM, NO_PIXEL_DATA, PREVIEW_UNSUPPORTED, SKIPPED_DICOMDIR -> 422;
       default -> 500;
@@ -135,6 +138,7 @@ public final class UiServer implements AutoCloseable {
 
   @Override
   public void close() {
+    scps.close();
     tasks.close();
     app.stop();
   }
