@@ -153,8 +153,8 @@ public final class QrQuery {
   }
 
   private String where(Attributes keys, List<Object> params) {
-    var sql = new StringBuilder("root = ?");
-    params.add(root);
+    var sql = new StringBuilder(QrIndex.UNDER);
+    params.add(UNDER_MARK);
     for (int i = 0; i < COLUMNS.length; i++) {
       String[] values = keys.getStrings(UID_COLUMNS[i][0]);
       if (values == null) {
@@ -171,9 +171,17 @@ public final class QrQuery {
     return sql.toString();
   }
 
-  private static void bind(java.sql.PreparedStatement st, List<Object> params) throws java.sql.SQLException {
-    for (int i = 0; i < params.size(); i++) {
-      st.setString(i + 1, (String) params.get(i));
+  /** 参数列表中代表 {@link QrIndex#UNDER} 两个参数的占位。 */
+  private static final Object UNDER_MARK = new Object();
+
+  private void bind(java.sql.PreparedStatement st, List<Object> params) throws java.sql.SQLException {
+    int at = 1;
+    for (Object p : params) {
+      if (p == UNDER_MARK) {
+        at = QrIndex.bindUnder(st, at, root);
+      } else {
+        st.setString(at++, (String) p);
+      }
     }
   }
 

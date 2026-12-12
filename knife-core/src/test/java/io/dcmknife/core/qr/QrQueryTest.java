@@ -194,6 +194,29 @@ class QrQueryTest {
   }
 
   @Test
+  void filesPutUnderSubdirectoryAreVisibleToParentRoot() throws Exception {
+    Path incoming = Files.createDirectories(root.resolve("incoming"));
+    index.put(incoming, TestDicom.ct().patient("WANG^WU", "P9").write(incoming.resolve("n.dcm")));
+
+    var rows = query.find(QrModel.PATIENT_ROOT, keys("PATIENT", Tag.PatientID, VR.LO, "P9"));
+    assertThat(rows).hasSize(1);
+    assertThat(index.count(root)).isEqualTo(7);
+
+    // 再按父目录同步时，这一行仍在（不被当作消失的文件删除）
+    index.sync(root, p -> {}, () -> false);
+    assertThat(query.find(QrModel.PATIENT_ROOT, keys("PATIENT", Tag.PatientID, VR.LO, "P9"))).hasSize(1);
+  }
+
+  @Test
+  void siblingDirectoryWithCommonPrefixIsNotIncluded() throws Exception {
+    Path sibling = Files.createDirectories(home.resolve("received-old"));
+    index.put(sibling, TestDicom.ct().patient("OLD^ONE", "P8").write(sibling.resolve("o.dcm")));
+
+    assertThat(query.find(QrModel.PATIENT_ROOT, keys("PATIENT", Tag.PatientID, VR.LO, "P8"))).isEmpty();
+    assertThat(index.count(root)).isEqualTo(6);
+  }
+
+  @Test
   void modelFromSopClass() {
     assertThat(QrModel.ofFind("1.2.840.10008.5.1.4.1.2.1.1")).isEqualTo(QrModel.PATIENT_ROOT);
     assertThat(QrModel.ofMove("1.2.840.10008.5.1.4.1.2.2.2")).isEqualTo(QrModel.STUDY_ROOT);

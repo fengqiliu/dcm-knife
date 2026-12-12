@@ -102,7 +102,7 @@ onBeforeUnmount(() => {
           @click="update('reindex')">重新索引</button>
       </div>
     </form>
-    <WorklistEditor v-if="!storage && state" :path="form.path" />
+    <WorklistEditor v-if="kind === 'mwl' && state" :path="form.path" />
     <p v-if="problem" class="feedback failure" role="alert">{{ problem.message }}<small>{{ problem.hint }}</small></p>
     <p v-if="state?.error" class="feedback failure" role="alert">{{ state.error }}</p>
     <div v-if="qr && index" class="panel-body">

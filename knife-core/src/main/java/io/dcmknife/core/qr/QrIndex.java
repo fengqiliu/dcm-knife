@@ -38,7 +38,7 @@ import org.slf4j.LoggerFactory;
 public final class QrIndex implements AutoCloseable {
   private static final Logger LOG = LoggerFactory.getLogger(QrIndex.class);
   static final int BATCH = 500;
-  private static final String SCHEMA = "1";
+  private static final String SCHEMA = "2";
 
   private final Path file;
   private final Connection conn;
@@ -77,14 +77,14 @@ public final class QrIndex implements AutoCloseable {
         }
         st.execute("""
             CREATE TABLE IF NOT EXISTS instance(
-              path TEXT PRIMARY KEY, root TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
+              path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
               patient_id TEXT NOT NULL, study_iuid TEXT NOT NULL, series_iuid TEXT NOT NULL,
               sop_iuid TEXT NOT NULL, sop_cuid TEXT NOT NULL, ts TEXT NOT NULL, modality TEXT,
               header BLOB NOT NULL)""");
-        st.execute("CREATE INDEX IF NOT EXISTS instance_patient ON instance(root, patient_id)");
-        st.execute("CREATE INDEX IF NOT EXISTS instance_study ON instance(root, study_iuid)");
-        st.execute("CREATE INDEX IF NOT EXISTS instance_series ON instance(root, series_iuid)");
-        st.execute("CREATE INDEX IF NOT EXISTS instance_sop ON instance(root, sop_iuid)");
+        st.execute("CREATE INDEX IF NOT EXISTS instance_patient ON instance(patient_id)");
+        st.execute("CREATE INDEX IF NOT EXISTS instance_study ON instance(study_iuid)");
+        st.execute("CREATE INDEX IF NOT EXISTS instance_series ON instance(series_iuid)");
+        st.execute("CREATE INDEX IF NOT EXISTS instance_sop ON instance(sop_iuid)");
         st.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', '" + SCHEMA + "')");
       }
       return new QrIndex(dbFile, c);
@@ -166,8 +166,8 @@ public final class QrIndex implements AutoCloseable {
   public long count(Path root) {
     String rootKey = rootKey(root, false);
     return read(c -> {
-      try (var st = c.prepareStatement("SELECT COUNT(*) FROM instance WHERE root = ?")) {
-        st.setString(1, rootKey);
+      try (var st = c.prepareStatement("SELECT COUNT(*) FROM instance WHERE " + UNDER)) {
+        bindUnder(st, 1, rootKey);
         try (var rs = st.executeQuery()) {
           rs.next();
           return rs.getLong(1);
@@ -179,6 +179,19 @@ public final class QrIndex implements AutoCloseable {
   /** 在锁内使用连接执行只读操作。 */
   public <T> T read(SqlFunction<T> fn) {
     return withLock(fn);
+  }
+
+  /** 按路径前缀划定目录范围：子目录中的文件（如 Storage 收到的）对父目录可见，同名前缀的兄弟目录不包含在内。 */
+  static final String UNDER = "path >= ? AND path < ?";
+
+  /** 绑定 {@link #UNDER} 的两个参数，返回下一个参数位置。 */
+  static int bindUnder(PreparedStatement st, int at, String rootKey) throws SQLException {
+    char sep = java.io.File.separatorChar;
+    String lo = rootKey.endsWith(String.valueOf(sep)) ? rootKey : rootKey + sep;
+    String hi = lo.substring(0, lo.length() - 1) + (char) (sep + 1);
+    st.setString(at, lo);
+    st.setString(at + 1, hi);
+    return at + 2;
   }
 
   /** 索引中记录的根目录写法：存在时取真实路径（消除 8.3 短路径和符号链接差异）。 */
@@ -302,7 +315,7 @@ public final class QrIndex implements AutoCloseable {
     }
   }
 
-  private record Row(String path, String root, long size, long mtime, String patientId, String study,
+  private record Row(String path, long size, long mtime, String patientId, String study,
       String series, String sop, String cuid, String ts, String modality, byte[] header) {}
 
   /** 只读文件头（跳过像素等大数据）；缺少检索所需的 UID 时返回 null。 */
@@ -325,7 +338,7 @@ public final class QrIndex implements AutoCloseable {
           || UID.MediaStorageDirectoryStorage.equals(cuid)) {
         return null;
       }
-      return new Row(f.toString(), root, size, mtime, ds.getString(Tag.PatientID, ""), study, series, iuid, cuid,
+      return new Row(f.toString(), size, mtime, ds.getString(Tag.PatientID, ""), study, series, iuid, cuid,
           dis.getTransferSyntax(), ds.getString(Tag.Modality), encode(ds));
     } catch (IOException | RuntimeException e) {
       LOG.debug("无法解析 {}：{}", f, e.getMessage());
@@ -339,22 +352,21 @@ public final class QrIndex implements AutoCloseable {
     }
     withLock(c -> {
       try (PreparedStatement st = c.prepareStatement("""
-          INSERT OR REPLACE INTO instance(path, root, size, mtime, patient_id, study_iuid, series_iuid, sop_iuid,
-            sop_cuid, ts, modality, header) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""")) {
+          INSERT OR REPLACE INTO instance(path, size, mtime, patient_id, study_iuid, series_iuid, sop_iuid,
+            sop_cuid, ts, modality, header) VALUES (?,?,?,?,?,?,?,?,?,?,?)""")) {
         c.setAutoCommit(false);
         for (Row r : rows) {
           st.setString(1, r.path());
-          st.setString(2, r.root());
-          st.setLong(3, r.size());
-          st.setLong(4, r.mtime());
-          st.setString(5, r.patientId());
-          st.setString(6, r.study());
-          st.setString(7, r.series());
-          st.setString(8, r.sop());
-          st.setString(9, r.cuid());
-          st.setString(10, r.ts());
-          st.setString(11, r.modality());
-          st.setBytes(12, r.header());
+          st.setLong(2, r.size());
+          st.setLong(3, r.mtime());
+          st.setString(4, r.patientId());
+          st.setString(5, r.study());
+          st.setString(6, r.series());
+          st.setString(7, r.sop());
+          st.setString(8, r.cuid());
+          st.setString(9, r.ts());
+          st.setString(10, r.modality());
+          st.setBytes(11, r.header());
           st.addBatch();
         }
         st.executeBatch();
@@ -371,8 +383,8 @@ public final class QrIndex implements AutoCloseable {
 
   private static Map<String, long[]> loadKnown(Connection c, String root) throws SQLException {
     Map<String, long[]> known = new HashMap<>();
-    try (var st = c.prepareStatement("SELECT path, size, mtime FROM instance WHERE root = ?")) {
-      st.setString(1, root);
+    try (var st = c.prepareStatement("SELECT path, size, mtime FROM instance WHERE " + UNDER)) {
+      bindUnder(st, 1, root);
       try (var rs = st.executeQuery()) {
         while (rs.next()) {
           known.put(rs.getString(1), new long[] {rs.getLong(2), rs.getLong(3)});
