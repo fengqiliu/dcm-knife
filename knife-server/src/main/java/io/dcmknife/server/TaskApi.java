@@ -41,7 +41,10 @@ final class TaskApi {
   private final SettingsStore settings;
   private final DiagnosisStore reports;
 
-  TaskApi(AppPaths paths, TaskRegistry tasks) {
+  private final FileScope scope;
+
+  TaskApi(AppPaths paths, TaskRegistry tasks, FileScope scope) {
+    this.scope = scope;
     this.paths = paths;
     this.tasks = tasks;
     this.nodes = new NodeStore(paths);
@@ -103,7 +106,9 @@ final class TaskApi {
   private Node jobNode(StoreBody body) {
     NodeSummary target;
     try (var jobs = new JobStore(paths)) {
-      target = jobs.load(body.resumeJobId()).node();
+      var job = jobs.load(body.resumeJobId());
+      job.inputs().forEach(input -> scope.tree(input.toString()));
+      target = job.node();
     }
     if (body.node() != null && !body.node().isBlank() && !body.node().equals(target.name())) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "任务 " + body.resumeJobId() + " 的目标是 "
@@ -137,7 +142,7 @@ final class TaskApi {
 
   private TaskSnapshot anon(AnonBody body) {
     List<Path> inputs = existing(body.inputs());
-    Path outputDir = FileApi.absolute(required(body.outputDir(), "输出目录"));
+    Path outputDir = scope.tree(required(body.outputDir(), "输出目录"));
     var options = new AnonOptions(outputDir, body.keepUids(), blankToNull(body.patientNamePattern()),
         blankToNull(body.patientIdPattern()), body.keepPrivate(), null);
     BatchRewriter.validate(new BatchRewriter.Target(inputs, outputDir, false));
@@ -158,13 +163,13 @@ final class TaskApi {
             (dir, rel, result) -> dir.resolve(rel), events, stop));
   }
 
-  private static List<Path> existing(List<String> inputs) {
+  private List<Path> existing(List<String> inputs) {
     if (inputs == null || inputs.isEmpty()) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请至少选择一个文件或目录");
     }
     List<Path> paths = new ArrayList<>(inputs.size());
     for (String input : inputs) {
-      Path p = FileApi.absolute(input);
+      Path p = scope.tree(input);
       if (!Files.exists(p)) {
         throw new KnifeException(ErrorCode.FILE_NOT_FOUND, input);
       }
@@ -173,11 +178,11 @@ final class TaskApi {
     return paths;
   }
 
-  private static Path outputDir(String outputDir, boolean inPlace) {
+  private Path outputDir(String outputDir, boolean inPlace) {
     if (inPlace) {
       return null;
     }
-    return FileApi.absolute(required(outputDir, "输出目录，或选择原地修改（会保留 .bak 备份）"));
+    return scope.tree(required(outputDir, "输出目录，或选择原地修改（会保留 .bak 备份）"));
   }
 
   private static String required(String value, String name) {

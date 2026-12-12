@@ -14,7 +14,7 @@ import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.ParentCommand;
 
-@Command(name = "ui", mixinStandardHelpOptions = true, description = "打开本地节点管理界面")
+@Command(name = "ui", mixinStandardHelpOptions = true, description = "打开 DICOM 调试界面")
 public final class UiCommand implements Callable<Integer> {
   private static final String NAME = "ui";
 
@@ -24,6 +24,12 @@ public final class UiCommand implements Callable<Integer> {
   int port;
   @Option(names = "--no-open", description = "启动服务后仅输出地址")
   boolean noOpen;
+  @Option(names = "--listen", defaultValue = "127.0.0.1", description = "监听 127.0.0.1 或 0.0.0.0（对外监听）")
+  String listen;
+  @Option(names = "--token", description = "对外监听的访问口令（HTTP 明文传输）")
+  String token;
+  @Option(names = "--root", description = "远程共享目录，默认 data/remote")
+  java.nio.file.Path root;
 
   public record UiAddress(String url) {}
 
@@ -33,10 +39,13 @@ public final class UiCommand implements Callable<Integer> {
     try {
       var paths = ctx.paths();
       Runnable closeLogs = LoggingSetup.configure(paths.logs(), ctx.verbose());
-      try (var server = UiServer.start(paths, port)) {
+      try (var server = UiServer.start(paths, port, listen, token, root)) {
         Thread stop = new Thread(server::close, "dcmknife-ui-stop");
         Runtime.getRuntime().addShutdownHook(stop);
         try {
+          if ("0.0.0.0".equals(listen)) {
+            ctx.err().println("对外监听中（HTTP 明文），远程访问请将 127.0.0.1 换为服务器地址，用完即关。");
+          }
           var address = new UiAddress(server.url());
           var result = CommandResult.success(NAME, address);
           if (paths.fallbackWarning().isPresent()) {

@@ -30,10 +30,13 @@ final class ScpApi implements AutoCloseable {
   private final Listener storage;
   private final Listener mwl;
 
-  ScpApi(AppPaths paths, DiagnosisStore reports) {
+  private final FileScope scope;
+
+  ScpApi(AppPaths paths, DiagnosisStore reports, FileScope scope) {
+    this.scope = scope;
     this.reports = reports;
-    storage = new Listener("store", paths.received());
-    mwl = new Listener("mwl", paths.mwl().resolve("worklist.json"));
+    storage = new Listener("store", scope.defaultPath(paths.received(), "received"));
+    mwl = new Listener("mwl", scope.defaultPath(paths.mwl().resolve("worklist.json"), "mwl/worklist.json"));
   }
 
   private record Edit(String path, WorklistEditor.Document document) {}
@@ -43,7 +46,7 @@ final class ScpApi implements AutoCloseable {
     String list = "/api/scp/mwl/worklist";
     cfg.routes.post(list + "/open", ctx -> {
       var edit = UiServer.body(ctx, Edit.class);
-      ctx.json(WorklistEditor.open(FileApi.absolute(edit.path())));
+      ctx.json(WorklistEditor.open(scope.path(edit.path())));
     });
     cfg.routes.post(list + "/import", ctx -> {
       var source = UiServer.body(ctx, Import.class);
@@ -51,7 +54,7 @@ final class ScpApi implements AutoCloseable {
     });
     cfg.routes.post(list + "/save", ctx -> {
       var edit = UiServer.body(ctx, Edit.class);
-      ctx.json(WorklistEditor.save(FileApi.absolute(edit.path()), edit.document()));
+      ctx.json(WorklistEditor.save(scope.path(edit.path()), edit.document()));
     });
     for (Listener listener : List.of(storage, mwl)) {
       String base = "/api/scp/" + listener.kind;
@@ -123,7 +126,7 @@ final class ScpApi implements AutoCloseable {
       if (request.port() == null || request.port() < 0 || request.port() > 65535) {
         throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "监听端口须在 0–65535 范围内");
       }
-      Path target = FileApi.absolute(request.path());
+      Path target = scope.tree(request.path());
       var next = new Log();
       ScpBase service;
       if (kind.equals("store")) {

@@ -26,6 +26,13 @@ class UiCommandTest {
   @TempDir Path home;
 
   @Test
+  void remoteModeRequiresTokenBeforeBinding() {
+    var failure = CliHarness.withHome(home).run("ui", "--listen", "0.0.0.0", "--no-open", "--format", "json");
+    assertThat(failure.exitCode()).isEqualTo(2);
+    assertThat(failure.stdout()).contains("INVALID_ARGUMENT", "--token");
+  }
+
+  @Test
   void servesNodeWorkflowAndSharesCliConfiguration() throws Exception {
     var stdout = new ByteArrayOutputStream();
     var stderr = new ByteArrayOutputStream();
@@ -60,7 +67,7 @@ class UiCommandTest {
         var script = java.util.regex.Pattern.compile("/assets/[^\"]+\\.js").matcher(page.body());
         assertThat(script.find()).isTrue();
         assertThat(send(http, url, "GET", script.group(), null).body()).contains("文件检查", "/api/files/inspect", "发送", "批处理", "/api/tasks/store",
-            "模拟服务", "/api/scp/", "编辑工作列表", "/api/scp/mwl/worklist/");
+            "模拟服务", "/api/scp/", "编辑工作列表", "/api/scp/mwl/worklist/", "诊断日志", "/api/diagnosis");
         assertThat(json(send(http, url, "GET", "/api/nodes", null)).size()).isZero();
 
         String node = """
@@ -83,6 +90,22 @@ class UiCommandTest {
         try (var reports = Files.walk(home.resolve("logs/diagnosis"))) {
           assertThat(reports.anyMatch(p -> p.toString().endsWith(".json"))).isTrue();
         }
+        String api = "/api/diagnosis";
+        var pageOne = json(send(http, url, "GET", api + "?aet=echoscp&direction=OUTBOUND&outcome=ESTABLISHED", null));
+        assertThat(pageOne.path("total").asInt()).as(pageOne.toString()).isEqualTo(1);
+        assertThat(pageOne.at("/items/0/accepted").asInt()).isPositive();
+        var detail = json(send(http, url, "GET", api + "/detail?key=" + pageOne.at("/items/0/key").asText(), null));
+        assertThat(detail.at("/remote/aet").asText()).isEqualTo("ECHOSCP");
+        assertThat(detail.at("/presentationContexts/0/result").asText()).isEqualTo("ACCEPTED");
+        assertThat(json(send(http, url, "GET", api + "?direction=INBOUND", null)).path("total").asInt()).isZero();
+        assertThat(json(send(http, url, "GET", api + "/status?code=0xa700", null)).path("hex").asText())
+            .isEqualTo("0xA700");
+        for (String suffix : new String[]{"?size=0", "?page=-1", "?direction=other", "?from=bad",
+            "?from=2026-10-01&to=2026-09-01", "/detail?key=../other", "/status?code=bad"}) {
+          assertThat(send(http, url, "GET", api + suffix, null).statusCode()).as(suffix).isEqualTo(400);
+        }
+        assertThat(send(http, url, "GET", api + "/detail?key=20000101-000000-00000000", null).statusCode())
+            .isEqualTo(404);
         var foreign = HttpRequest.newBuilder(URI.create(url + "/api/nodes"))
             .header("Origin", "http://other.test").GET().build();
         assertThat(http.send(foreign, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
