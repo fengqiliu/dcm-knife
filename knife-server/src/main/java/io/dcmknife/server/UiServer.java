@@ -103,7 +103,7 @@ public final class UiServer implements AutoCloseable {
   static int statusOf(ErrorCode code) {
     return switch (code) {
       case NODE_NOT_FOUND, FILE_NOT_FOUND, TASK_NOT_FOUND, JOB_NOT_FOUND -> 404;
-      case CONFIRMATION_REQUIRED, PRODUCTION_CONFIRMATION_MISMATCH -> 409;
+      case CONFIRMATION_REQUIRED, PRODUCTION_CONFIRMATION_MISMATCH, JOB_BUSY -> 409;
       case NODE_EXISTS -> 409;
       case INVALID_ARGUMENT -> 400;
       case NOT_DICOM, NO_PIXEL_DATA, PREVIEW_UNSUPPORTED, SKIPPED_DICOMDIR -> 422;

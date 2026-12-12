@@ -21,50 +21,55 @@ async function refresh() {
   history.value = (await request('/api/tasks')).filter(t => t.kind === 'store')
 }
 
+// 待确认的请求：target 是实际要发往的节点（继续发送时是原任务的节点，与下拉框无关）
+const pending = ref(null)
+
 function begin() {
+  return submit({ node: nodeName.value, inputs: inputs.value, parallel: parallel.value }, node.value)
+}
+
+function resume(summary) {
+  // 继续发送只能发往原任务的节点；后端也会拒绝改发到其他节点
+  return submit({ resumeJobId: summary.jobId, parallel: parallel.value }, summary.node)
+}
+
+function submit(body, target) {
   problem.value = null
-  if (node.value?.production) {
+  if (target?.production) {
     confirmName.value = ''
+    pending.value = { body, target }
     confirming.value = true
     return
   }
-  return start({})
+  return start(body)
 }
 
-async function start(extra) {
+function confirm() {
+  const { body } = pending.value
+  return start({ ...body, confirmProduction: confirmName.value })
+}
+
+function cancel() {
+  confirming.value = false
+  pending.value = null
+}
+
+async function start(body) {
+  if (busy.value) return
   busy.value = true
   problem.value = null
   try {
-    const body = { node: nodeName.value, inputs: inputs.value, parallel: parallel.value, ...extra }
-    if (node.value?.production) body.confirmProduction = confirmName.value
     const task = await request('/api/tasks/store', 'POST', body)
     taskId.value = task.id
     confirming.value = false
+    pending.value = null
     await refresh()
   } catch (error) {
     problem.value = error
+    if (error.code === 'CONFIRMATION_REQUIRED') nodes.value = await request('/api/nodes')
   } finally {
     busy.value = false
   }
-}
-
-function resume(jobId) {
-  if (node.value?.production) {
-    problem.value = { message: '继续发送到生产节点同样需要确认，请在下方输入节点名后点击继续', hint: '' }
-    confirmName.value = ''
-    confirming.value = true
-    pendingResume.value = jobId
-    return
-  }
-  return start({ resumeJobId: jobId, inputs: [] })
-}
-
-const pendingResume = ref('')
-
-function confirm() {
-  const extra = pendingResume.value ? { resumeJobId: pendingResume.value, inputs: [] } : {}
-  pendingResume.value = ''
-  return start(extra)
 }
 
 onMounted(async () => {
@@ -102,17 +107,18 @@ onMounted(async () => {
             <p v-if="node?.production" class="feedback warning">目标是生产节点，发送前需要输入节点名确认。</p>
             <button class="primary" :disabled="busy || !inputs.length || !nodeName">开始发送（{{ inputs.length }} 项）</button>
           </form>
-          <div v-if="confirming" class="panel-body confirm" role="dialog" aria-label="确认发送到生产节点">
-            <p>即将向生产节点 <strong>{{ node.name }}</strong> {{ pendingResume ? '继续发送任务 ' + pendingResume : '发送 ' + inputs.length + ' 个路径' }}。请输入节点名确认：</p>
-            <input v-model="confirmName" aria-label="输入节点名确认" :placeholder="node.name">
+          <div v-if="confirming && pending" class="panel-body confirm" role="dialog" aria-label="确认发送到生产节点">
+            <p>即将向生产节点 <strong>{{ pending.target.name }}</strong>
+              {{ pending.body.resumeJobId ? '继续发送任务 ' + pending.body.resumeJobId : '发送 ' + pending.body.inputs.length + ' 个路径' }}。请输入节点名确认：</p>
+            <input v-model="confirmName" aria-label="输入节点名确认" :placeholder="pending.target.name">
             <div class="actions">
-              <button class="danger" type="button" :disabled="busy || confirmName !== node.name" @click="confirm">确认发送到生产节点</button>
-              <button type="button" :disabled="busy" @click="confirming = false; pendingResume = ''">取消</button>
+              <button class="danger" type="button" :disabled="busy || confirmName !== pending.target.name" @click="confirm">确认发送到生产节点</button>
+              <button type="button" :disabled="busy" @click="cancel">取消</button>
             </div>
           </div>
           <p v-if="problem" class="feedback failure" role="alert">{{ problem.message }}<small v-if="problem.hint">{{ problem.hint }}</small></p>
         </section>
-        <TaskView v-if="taskId" :task-id="taskId" @resume="resume" @finished="refresh" />
+        <TaskView v-if="taskId" :task-id="taskId" :busy="busy" @resume="resume" @finished="refresh" />
         <section v-if="history.length" class="sheet">
           <div class="panel-heading"><h2>本次运行的发送任务</h2></div>
           <ul class="history">

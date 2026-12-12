@@ -19,6 +19,7 @@ import io.dcmknife.core.net.Timeouts;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
 import io.dcmknife.core.scu.JobStore;
+import io.dcmknife.core.scu.NodeSummary;
 import io.dcmknife.core.scu.StoreRequest;
 import io.dcmknife.core.scu.StoreService;
 import io.javalin.config.JavalinConfig;
@@ -70,8 +71,8 @@ final class TaskApi {
   }
 
   private TaskSnapshot store(StoreBody body) {
-    String name = required(body.node(), "目标节点");
-    Node node = nodes.find(name).orElseThrow(() -> new KnifeException(ErrorCode.NODE_NOT_FOUND, name));
+    boolean resume = body.resumeJobId() != null && !body.resumeJobId().isBlank();
+    Node node = resume ? jobNode(body) : savedNode(required(body.node(), "目标节点"));
     ProductionGuard.check(node, body.confirmProduction());
     int parallel = body.parallel() == null ? 1 : body.parallel();
     if (parallel < 1 || parallel > MAX_PARALLEL) {
@@ -79,20 +80,39 @@ final class TaskApi {
     }
     List<Path> inputs;
     String title;
-    if (body.resumeJobId() != null && !body.resumeJobId().isBlank()) {
-      try (var jobs = new JobStore(paths)) {
-        jobs.load(body.resumeJobId());
-      }
+    if (resume) {
       inputs = List.of();
-      title = "继续发送任务 " + body.resumeJobId() + " → " + node.name();
+      title = "继续发送任务 " + body.resumeJobId() + " → " + (node.name() != null ? node.name() : node.aet());
     } else {
       inputs = existing(body.inputs());
       title = "发送 " + inputs.size() + " 个路径 → " + node.name();
     }
     var request = new StoreRequest(node, inputs, parallel, body.resumeJobId(), body.confirmProduction());
     String localAet = settings.load().localAet();
-    return tasks.start("store", title, (events, stop) -> new StoreService(paths,
+    return tasks.start("store", title, resume ? body.resumeJobId() : null, (events, stop) -> new StoreService(paths,
         () -> new ScuConnector(localAet, Timeouts.defaults(), false, reports)).run(request, events, stop));
+  }
+
+  private Node savedNode(String name) {
+    return nodes.find(name).orElseThrow(() -> new KnifeException(ErrorCode.NODE_NOT_FOUND, name));
+  }
+
+  /**
+   * 继续发送只发往任务原来的节点：请求里另指节点时拒绝。节点若仍保存在配置中且已被标记为生产，也按生产节点确认。
+   */
+  private Node jobNode(StoreBody body) {
+    NodeSummary target;
+    try (var jobs = new JobStore(paths)) {
+      target = jobs.load(body.resumeJobId()).node();
+    }
+    if (body.node() != null && !body.node().isBlank() && !body.node().equals(target.name())) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "任务 " + body.resumeJobId() + " 的目标是 "
+          + (target.name() != null ? target.name() : target.aet() + "@" + target.host() + ":" + target.port())
+          + "，继续发送不能改发到 " + body.node());
+    }
+    boolean production = target.production()
+        || target.name() != null && nodes.find(target.name()).map(Node::production).orElse(false);
+    return new Node(target.name(), target.aet(), target.host(), target.port(), production, null, null);
   }
 
   private TaskSnapshot edit(EditBody body) {

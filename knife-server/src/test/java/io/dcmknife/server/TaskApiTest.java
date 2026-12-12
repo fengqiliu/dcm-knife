@@ -138,6 +138,48 @@ class TaskApiTest {
   }
 
   @Test
+  void resumeTargetsTheJobNodeAndItsConfirmation() throws Exception {
+    Path dir = cts("in", 50);
+    String id = json(post("/api/tasks/store", Map.of("node", "生产PACS", "inputs", List.of(dir.toString()),
+        "confirmProduction", "生产PACS"))).path("id").asText();
+    post("/api/tasks/" + id + "/stop", Map.of());
+    JsonNode stopped = await(id);
+    String jobId = stopped.at("/result/jobId").asText();
+    long before = received();
+
+    var unconfirmed = post("/api/tasks/store", Map.of("resumeJobId", jobId));
+    assertThat(unconfirmed.statusCode()).as(unconfirmed.body()).isEqualTo(409);
+    assertThat(json(unconfirmed).path("code").asText()).isEqualTo("CONFIRMATION_REQUIRED");
+    var otherNode = post("/api/tasks/store", Map.of("resumeJobId", jobId, "node", "测试PACS"));
+    assertThat(otherNode.statusCode()).as(otherNode.body()).isEqualTo(400);
+    assertThat(received()).isEqualTo(before);
+
+    var confirmed = post("/api/tasks/store", Map.of("resumeJobId", jobId, "confirmProduction", "生产PACS"));
+    assertThat(confirmed.statusCode()).as(confirmed.body()).isEqualTo(202);
+    JsonNode done = await(json(confirmed).path("id").asText());
+    assertThat(done.at("/result/node/name").asText()).isEqualTo("生产PACS");
+    assertThat(received()).isEqualTo(50);
+  }
+
+  @Test
+  void sameJobCannotBeResumedTwiceAtOnce() throws Exception {
+    Path dir = cts("in", 200);
+    String id = json(post("/api/tasks/store", Map.of("node", "测试PACS", "inputs", List.of(dir.toString()))))
+        .path("id").asText();
+    post("/api/tasks/" + id + "/stop", Map.of());
+    String jobId = await(id).at("/result/jobId").asText();
+
+    var first = post("/api/tasks/store", Map.of("resumeJobId", jobId));
+    var second = post("/api/tasks/store", Map.of("resumeJobId", jobId));
+
+    assertThat(first.statusCode()).isEqualTo(202);
+    assertThat(second.statusCode()).as(second.body()).isEqualTo(409);
+    assertThat(json(second).path("code").asText()).isEqualTo("JOB_BUSY");
+    assertThat(await(json(first).path("id").asText()).path("state").asText()).isEqualTo("SUCCEEDED");
+    assertThat(received()).isEqualTo(200);
+  }
+
+  @Test
   void batchEditWritesOutputs() throws Exception {
     Path dir = cts("in", 3);
     Path out = data.resolve("out");

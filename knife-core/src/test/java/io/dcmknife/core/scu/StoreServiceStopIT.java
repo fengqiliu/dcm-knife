@@ -48,8 +48,7 @@ class StoreServiceStopIT {
 
       assertThat(first.succeeded()).isBetween(5, 6);
       assertThat(first.succeeded() + first.notSent()).isEqualTo(20);
-      assertThat(first.failures()).filteredOn(r -> r.result().equals(ItemResult.NOT_SENT))
-          .isNotEmpty().allSatisfy(r -> assertThat(r.code()).isEqualTo("STOPPED"));
+      assertThat(first.failures()).noneMatch(r -> r.result().equals(ItemResult.NOT_SENT));
       assertThat(received()).isEqualTo(first.succeeded());
 
       StoreResult second = service.run(new StoreRequest(node, List.of(), 1, first.jobId(), null),
@@ -57,6 +56,38 @@ class StoreServiceStopIT {
 
       assertThat(second.succeeded()).isEqualTo(20 - first.succeeded());
       assertThat(received()).isEqualTo(20);
+    } finally {
+      scp.stop();
+    }
+  }
+
+  @Test
+  void stopBeforeSendingRecordsNoPerFileResultsAndResumeSendsAll() throws Exception {
+    var paths = AppPaths.resolve(t.resolve("home"), null);
+    var service = new StoreService(paths, () -> new ScuConnector("DCMKNIFE", Timeouts.defaults(), false, null));
+    var scp = new StorageScp(new StorageScpOptions("RECV", "127.0.0.1", 0, t.resolve("recv"), Set.of(), Set.of(),
+        Set.of(), null), e -> { }, null);
+    scp.start();
+    try {
+      Path dir = t.resolve("in");
+      for (int i = 0; i < 20; i++) {
+        TestDicom.ct().write(dir.resolve(String.format("%03d.dcm", i)));
+      }
+      Node node = new Node(null, "RECV", "127.0.0.1", scp.port(), false, null, null);
+      var stop = new StopSignal();
+      stop.stop();
+      var events = new java.util.ArrayList<KnifeEvent>();
+
+      StoreResult first = service.run(new StoreRequest(node, List.of(dir), 1, null, null), events::add, stop);
+
+      assertThat(first.succeeded()).isZero();
+      assertThat(first.notSent()).isEqualTo(20);
+      assertThat(first.jobId()).isNotBlank();
+      assertThat(events).noneMatch(e -> e.event().equals("file_result"));
+      assertThat(received()).isZero();
+
+      StoreResult second = service.run(new StoreRequest(node, List.of(), 1, first.jobId(), null), e -> { });
+      assertThat(second.succeeded()).isEqualTo(20);
     } finally {
       scp.stop();
     }

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { request } from './api.js'
 
 /** 显示一个后台任务：每 500 ms 轮询快照，结束后停止轮询。 */
-const props = defineProps({ taskId: { type: String, required: true } })
+const props = defineProps({ taskId: { type: String, required: true }, busy: { type: Boolean, default: false } })
 const emit = defineEmits(['resume', 'finished'])
 
 const STATES = { RUNNING: '运行中', SUCCEEDED: '已完成', FAILED: '失败', STOPPED: '已停止' }
@@ -83,7 +83,7 @@ onBeforeUnmount(() => clearTimeout(timer))
           <p>成功 {{ summary.succeeded }} · 警告 {{ summary.warnings }} · 失败 {{ summary.failed }} · 未发送 {{ summary.notSent }} · 跳过 {{ summary.skipped }}<span class="muted"> · 用时 {{ (summary.durationMs / 1000).toFixed(1) }} 秒</span></p>
           <p>任务号 <span class="mono">{{ summary.jobId }}</span><small class="muted">命令行可用 dcmknife store &lt;节点&gt; --resume {{ summary.jobId }} 继续</small></p>
           <button v-if="!running && summary.notSent + summary.failed > 0" type="button" class="primary"
-            @click="emit('resume', summary.jobId)">继续发送未完成的文件</button>
+            :disabled="busy" @click="emit('resume', summary)">继续发送未完成的文件（目标 {{ summary.node?.name || summary.node?.aet }}）</button>
         </template>
         <template v-else>
           <p>成功 {{ summary.succeeded }} · 跳过 {{ summary.skipped }} · 失败 {{ summary.failed }}<span class="muted"> · 用时 {{ (summary.durationMs / 1000).toFixed(1) }} 秒</span></p>

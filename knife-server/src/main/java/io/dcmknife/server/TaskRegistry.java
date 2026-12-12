@@ -34,8 +34,16 @@ final class TaskRegistry implements AutoCloseable {
   private final Map<String, Task> tasks = new LinkedHashMap<>();
 
   TaskSnapshot start(String kind, String title, Work work) {
-    var task = new Task(UUID.randomUUID().toString(), kind, title);
+    return start(kind, title, null, work);
+  }
+
+  /** {@code lock} 非空时，同一时刻只允许一个持有该值的任务运行，否则报 {@code JOB_BUSY}。 */
+  TaskSnapshot start(String kind, String title, String lock, Work work) {
+    var task = new Task(UUID.randomUUID().toString(), kind, title, lock);
     synchronized (tasks) {
+      if (lock != null && tasks.values().stream().anyMatch(t -> lock.equals(t.lock) && !t.finished())) {
+        throw new KnifeException(ErrorCode.JOB_BUSY, lock);
+      }
       tasks.put(task.id, task);
       prune();
     }
@@ -112,6 +120,7 @@ final class TaskRegistry implements AutoCloseable {
     final String id;
     final String kind;
     final String title;
+    final String lock;
     final Instant startedAt = Instant.now();
     final StopSignal stop = new StopSignal();
     volatile Thread thread;
@@ -128,7 +137,8 @@ final class TaskRegistry implements AutoCloseable {
     private Object result;
     private KnifeError error;
 
-    Task(String id, String kind, String title) {
+    Task(String id, String kind, String title, String lock) {
+      this.lock = lock;
       this.id = id;
       this.kind = kind;
       this.title = title;
