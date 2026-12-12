@@ -131,7 +131,8 @@ class RetrieveApiTest {
   void remoteGetEnforcesScopeAndOffersAdditionalSopClasses() throws Exception {
     server.close();
     String token = java.util.UUID.randomUUID().toString();
-    Path root = home.resolve("shared");
+    // 远程共享目录按真实路径比较，避免 Windows 8.3 短路径（如 ADMINI~1）造成误判
+    Path root = home.toRealPath().resolve("shared");
     server = UiServer.start(AppPaths.resolve(home, null), 0, "0.0.0.0", token, root);
     call("query/get", Map.of(), 401);
     session = call("session/login", Map.of("token", token), 200).path("session").asText();
