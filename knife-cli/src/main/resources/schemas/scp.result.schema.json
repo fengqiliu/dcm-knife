@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "scp store/mwl 的 result：运行汇总；scp mwl --init-sample 为 {dataFile, created}",
+  "description": "scp store/mwl/qr 的 result：运行汇总；scp mwl --init-sample 为 {dataFile, created}；scp qr --reindex-only 为索引计数",
   "oneOf": [
     {
       "$ref": "#/$defs/summary"
@@ -17,6 +17,48 @@
           "minLength": 1
         },
         "created": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "scanned",
+        "indexed",
+        "unchanged",
+        "removed",
+        "failed",
+        "elapsedMs",
+        "done"
+      ],
+      "properties": {
+        "scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "indexed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unchanged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "elapsedMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "done": {
           "type": "boolean"
         }
       },
@@ -43,8 +85,9 @@
         },
         "port": {
           "type": "integer",
-          "minimum": 1,
-          "maximum": 65535
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "实际监听端口；0 表示在开始监听前就已停止（例如 scp qr 首次索引期间按 Ctrl+C）"
         },
         "associations": {
           "type": "integer",

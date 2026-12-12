@@ -14,6 +14,12 @@ import io.dcmknife.core.event.KnifeEvent;
 import io.dcmknife.core.mwl.MwlScp;
 import io.dcmknife.core.mwl.MwlScpOptions;
 import io.dcmknife.core.mwl.WorklistSource;
+import io.dcmknife.core.qr.IndexProgress;
+import io.dcmknife.core.qr.MoveDestinations;
+import io.dcmknife.core.qr.QrIndex;
+import io.dcmknife.core.qr.QrScp;
+import io.dcmknife.core.qr.QrScpOptions;
+import io.dcmknife.core.config.NodeStore;
 import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
@@ -41,8 +47,9 @@ import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.ParentCommand;
 
-@Command(name = "scp", description = "模拟服务端（Storage SCP 收图、MWL SCP 提供工作列表）",
-    mixinStandardHelpOptions = true, subcommands = {ScpCommand.Store.class, ScpCommand.Mwl.class})
+@Command(name = "scp", description = "模拟服务端（Storage SCP 收图、MWL SCP 提供工作列表、QR SCP 提供查询和获取）",
+    mixinStandardHelpOptions = true, subcommands = {ScpCommand.Store.class, ScpCommand.Mwl.class,
+        ScpCommand.Qr.class})
 public final class ScpCommand implements Callable<Integer> {
   static final String NAME = "scp";
 
@@ -52,7 +59,7 @@ public final class ScpCommand implements Callable<Integer> {
   @Override
   public Integer call() {
     return Runner.execute(context(), NAME, ctx -> {
-      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请选择 scp store 或 scp mwl");
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请选择 scp store、scp mwl 或 scp qr");
     }, null);
   }
 
@@ -121,6 +128,9 @@ public final class ScpCommand implements Callable<Integer> {
         description = "固定返回该状态码且不保存，用于模拟对方出错，如 0xA700")
     String respondStatus;
 
+    @Option(names = "--no-index", description = "收到的文件不写入 QR 索引（默认写入 data/index.db，供 scp qr 查询）")
+    boolean noIndex;
+
     @Override
     public Integer call() {
       return Runner.execute(parent.context(), NAME, this::run, ScpTextView::summary);
@@ -136,9 +146,26 @@ public final class ScpCommand implements Callable<Integer> {
       List<KnifeWarning> warnings = new CopyOnWriteArrayList<>();
       EventSink sink = ScpRunner.counting(cond,
           withFirewallCheck(baseSink(ctx), warnings, FirewallAdvisor::checkIfWindows));
-      var scp = new StorageScp(opts, sink, new DiagnosisStore(ctx.paths()));
-      ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings);
-      return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
+      QrIndex index = null;
+      if (!noIndex) {
+        try {
+          index = QrIndex.open(ctx.paths().indexDb());
+        } catch (KnifeException e) {
+          var w = new KnifeWarning("INDEX_UNAVAILABLE", "QR 索引不可用，本次收图不写入索引：" + e.getMessage(),
+              "收图不受影响；之后可运行 dcmknife scp qr --reindex-only 重新索引");
+          warnings.add(w);
+          sink.emit(KnifeEvent.of("warning", warningData(w)));
+        }
+      }
+      try {
+        var scp = new StorageScp(opts, sink, new DiagnosisStore(ctx.paths()), index);
+        ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings);
+        return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
+      } finally {
+        if (index != null) {
+          index.close();
+        }
+      }
     }
   }
 
@@ -207,6 +234,90 @@ public final class ScpCommand implements Callable<Integer> {
     }
   }
 
+  @Command(name = "qr", description = "QR SCP：对本地目录建立索引，响应 C-FIND、C-MOVE、C-GET",
+      mixinStandardHelpOptions = true)
+  public static final class Qr implements Callable<Integer> {
+    @ParentCommand ScpCommand parent;
+    @Mixin ExitOptions exit;
+
+    @Option(names = "--aet", paramLabel = "<AE>", description = "本机 AE Title（默认取设置中的 localAet）")
+    String aet;
+
+    @Option(names = "--port", paramLabel = "<端口>", description = "监听端口（默认 11114；0 表示由系统分配）")
+    Integer port;
+
+    @Option(names = "--bind", paramLabel = "<地址>", defaultValue = "0.0.0.0", description = "监听地址（默认 0.0.0.0）")
+    String bind;
+
+    @Option(names = "--dir", paramLabel = "<目录>", description = "被索引的影像目录（默认 便携目录/data/received）")
+    Path dir;
+
+    @Option(names = "--accept-calling", paramLabel = "<AE>", description = "只接受这些对方 AE，可重复")
+    List<String> acceptCalling = new ArrayList<>();
+
+    @Option(names = "--reindex-only", description = "只同步索引（data/index.db），输出计数后退出，不监听")
+    boolean reindexOnly;
+
+    @Override
+    public Integer call() {
+      return Runner.execute(parent.context(), NAME, this::run, (r, out) -> {
+        if (r.result() instanceof IndexProgress p) {
+          out.println(ScpTextView.indexLine(p));
+        } else {
+          ScpTextView.summary(r, out);
+        }
+      });
+    }
+
+    private CommandResult run(CommandContext ctx) {
+      Path target = dir == null ? ctx.paths().received() : dir;
+      if (!java.nio.file.Files.isDirectory(target)) {
+        throw new KnifeException(ErrorCode.FILE_NOT_FOUND, "影像目录 " + target)
+            .withHint("用 --dir 指定已存在的目录；默认目录为 Storage SCP 的收图目录 data/received");
+      }
+      try (QrIndex index = QrIndex.open(ctx.paths().indexDb())) {
+        if (reindexOnly) {
+          EventSink events = ctx.format() == Format.TEXT ? EventSink.NOOP : ctx.events();
+          // Ctrl+C：在下一个批次结束时停止，已提交的批次保留，照常输出 done=false 的结果
+          var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+          var finished = new java.util.concurrent.CountDownLatch(1);
+          Thread hook = new Thread(() -> {
+            cancelled.set(true);
+            try {
+              finished.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          }, "dcmknife-reindex-stop");
+          Runtime.getRuntime().addShutdownHook(hook);
+          try {
+            IndexProgress p = index.sync(target,
+                q -> events.emit(KnifeEvent.of("index_progress", QrScp.progress(q))), cancelled::get);
+            return CommandResult.success(NAME, p);
+          } finally {
+            finished.countDown();
+            try {
+              Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException e) {
+              // JVM 正在退出，钩子已在运行
+            }
+          }
+        }
+        Settings settings = new SettingsStore(ctx.paths()).load();
+        var opts = new QrScpOptions(aet == null ? settings.localAet() : aet, bind,
+            port == null ? settings.qrScpPort() : checkPort(port), target, new HashSet<>(acceptCalling));
+        ScpExitCondition cond = exit.condition();
+        List<KnifeWarning> warnings = new CopyOnWriteArrayList<>();
+        EventSink sink = ScpRunner.counting(cond,
+            withFirewallCheck(baseSink(ctx), warnings, FirewallAdvisor::checkIfWindows));
+        var scp = new QrScp(opts, index, new MoveDestinations(new NodeStore(ctx.paths())), sink,
+            new DiagnosisStore(ctx.paths()));
+        ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings);
+        return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
+      }
+    }
+  }
+
   static EventSink baseSink(CommandContext ctx) {
     return ctx.format() == Format.TEXT ? ScpTextView.eventPrinter(ctx.output().out(), ctx.err())
         : ctx.events();
@@ -220,14 +331,18 @@ public final class ScpCommand implements Callable<Integer> {
       if ("scp_started".equals(e.event()) && e.data().get("port") instanceof Integer p) {
         checker.apply(p).ifPresent(w -> {
           warnings.add(w);
-          Map<String, Object> data = new LinkedHashMap<>();
-          data.put("code", w.code());
-          data.put("message", w.message());
-          data.put("hint", w.hint());
-          downstream.emit(KnifeEvent.of("warning", data));
+          downstream.emit(KnifeEvent.of("warning", warningData(w)));
         });
       }
     };
+  }
+
+  static Map<String, Object> warningData(KnifeWarning w) {
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("code", w.code());
+    data.put("message", w.message());
+    data.put("hint", w.hint());
+    return data;
   }
 
   /** 运行到退出条件满足；Ctrl+C 时以 INTERRUPTED 结束并照常输出汇总。 */

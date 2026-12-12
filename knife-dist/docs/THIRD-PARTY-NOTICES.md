@@ -8,6 +8,7 @@ dcmknife 的发布包包含下列第三方软件。各组件版本以发布包 `
 | picocli | 命令行解析 | Apache License 2.0 | https://github.com/remkop/picocli |
 | Jackson (jackson-core、jackson-databind、jackson-annotations、jackson-dataformat-csv、jackson-datatype-jsr310) | JSON、CSV 读写 | Apache License 2.0 | https://github.com/FasterXML/jackson |
 | logback (logback-classic、logback-core) | 日志 | EPL 1.0 与 LGPL 2.1 双许可（任选其一） | https://logback.qos.ch |
+| SQLite JDBC (xerial sqlite-jdbc，含 `lib/native/` 中的原生库) | QR 模拟服务的本地索引 `data/index.db` | Apache License 2.0；其中的 SQLite 引擎为公有领域（Public Domain） | https://github.com/xerial/sqlite-jdbc |
 | SLF4J (slf4j-api) | 日志接口 | MIT License | https://www.slf4j.org |
 | Javalin | 本机 HTTP 服务 | Apache License 2.0 | https://javalin.io |
 | Eclipse Jetty | HTTP 容器 | Eclipse Public License 2.0 / Apache License 2.0 | https://jetty.org |

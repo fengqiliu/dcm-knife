@@ -49,7 +49,7 @@ class CapabilitiesCommandTest {
     var j = r.stdoutJson();
     ContractAssertions.assertValid("capabilities", j);
     assertThat(names(j.at("/result/commands")))
-        .contains("version", "node", "dump", "charset", "edit", "anon", "echo", "find", "store", "move", "get",
+        .contains("version", "node", "dump", "charset", "edit", "anon", "gen", "echo", "find", "store", "move", "get",
             "scp", "capabilities", "schema");
     assertThat(codes(j.at("/result/errorCodes")))
         .containsExactlyInAnyOrderElementsOf(Arrays.stream(ErrorCode.values()).map(Enum::name).toList());
@@ -71,7 +71,7 @@ class CapabilitiesCommandTest {
   void commandsDescribeSubcommandsOptionsAndFormats() {
     var j = CliHarness.run("capabilities", "--format", "json").stdoutJson();
     var scp = command(j, "scp");
-    assertThat(names(scp.path("subcommands"))).containsExactlyInAnyOrder("store", "mwl");
+    assertThat(names(scp.path("subcommands"))).containsExactlyInAnyOrder("store", "mwl", "qr");
     assertThat(names(command(j, "node").path("subcommands"))).containsExactlyInAnyOrder("add", "list", "rm");
 
     var move = command(j, "move");
@@ -90,7 +90,7 @@ class CapabilitiesCommandTest {
     // jsonl 只列给有事件 schema 的命令
     assertThat(command(j, "version").path("formats")).extracting(JsonNode::asText).containsExactly("text", "json");
     assertThat(command(j, "move").path("formats")).extracting(JsonNode::asText).containsExactly("text", "json");
-    for (String c : List.of("dump", "charset", "edit", "anon", "store", "scp", "get")) {
+    for (String c : List.of("dump", "charset", "edit", "anon", "gen", "store", "scp", "get")) {
       assertThat(command(j, c).path("formats")).extracting(JsonNode::asText)
           .containsExactly("text", "json", "jsonl");
     }
@@ -105,7 +105,7 @@ class CapabilitiesCommandTest {
     ContractAssertions.assertValid("schema", j);
     assertThat(j.at("/result/schema/required").toString()).contains("dcm4cheVersion");
 
-    for (String c : List.of("edit", "anon")) {
+    for (String c : List.of("edit", "anon", "gen")) {
       var events = CliHarness.run("schema", c, "--events", "--format", "json");
       assertThat(events.exitCode()).isZero();
       ContractAssertions.assertValid("schema", events.stdoutJson());
@@ -150,7 +150,7 @@ class CapabilitiesCommandTest {
     }
     assertThat(batchEntry).isNotNull();
     assertThat(batchEntry.path("commands")).extracting(JsonNode::asText)
-        .containsExactlyInAnyOrder("edit", "anon", "charset fix");
+        .containsExactlyInAnyOrder("edit", "anon", "gen", "charset fix");
     var caps = CliHarness.run("capabilities", "--format", "json").stdoutJson();
     for (JsonNode sub : command(caps, "charset").path("subcommands")) {
       assertThat(sub.path("formats")).as(sub.path("name").asText()).extracting(JsonNode::asText)

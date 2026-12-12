@@ -33,6 +33,10 @@
       <outputDirectory>runtime</outputDirectory>
     </fileSet>
     <fileSet>
+      <directory>${project.build.directory}/sqlite-native/org/sqlite/native/Windows/x86_64</directory>
+      <outputDirectory>lib/native</outputDirectory>
+    </fileSet>
+    <fileSet>
       <directory>../knife-cli/src/main/resources/schemas</directory>
       <outputDirectory>schemas</outputDirectory>
     </fileSet>

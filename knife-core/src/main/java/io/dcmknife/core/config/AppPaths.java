@@ -80,6 +80,11 @@ public final class AppPaths {
     return directory("data/retrieved");
   }
 
+  /** QR SCP 的索引库 {@code data/index.db}（不创建文件）。 */
+  public Path indexDb() {
+    return data().resolve("index.db");
+  }
+
   public Path logs() {
     return directory("logs");
   }

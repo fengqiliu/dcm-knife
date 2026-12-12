@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "批量命令（edit、anon、charset fix）--format jsonl 的事件行；最后一行是 event=result 的外层结果（由 envelope 校验）",
+  "description": "批量命令（edit、anon、gen、charset fix）--format jsonl 的事件行；最后一行是 event=result 的外层结果（由 envelope 校验）",
   "type": "object",
   "required": ["event", "ts"],
   "oneOf": [

@@ -1,0 +1,177 @@
+package io.dcmknife.core.qr;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.dcmknife.core.config.AppPaths;
+import io.dcmknife.testing.TestDicom;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.dcm4che3.data.Attributes;
+import org.dcm4che3.data.Tag;
+import org.dcm4che3.data.VR;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class QrIndexTest {
+  @TempDir Path home;
+  Path root;
+  QrIndex index;
+
+  @BeforeEach
+  void open() throws Exception {
+    root = Files.createDirectories(home.resolve("received"));
+    index = QrIndex.open(AppPaths.resolve(home, null).indexDb());
+  }
+
+  @AfterEach
+  void close() {
+    index.close();
+  }
+
+  @Test
+  void indexDbLivesUnderData() {
+    assertThat(AppPaths.resolve(home, null).indexDb()).endsWith(Path.of("data", "index.db"));
+  }
+
+  @Test
+  void firstSyncIndexesAllDicomAndSkipsOthers() throws Exception {
+    for (int i = 0; i < 3; i++) {
+      TestDicom.ct().write(root.resolve("p/" + i + ".dcm"));
+    }
+    Files.writeString(root.resolve("notes.txt"), "not dicom");
+    Files.createFile(root.resolve("empty.dcm"));
+    Files.writeString(root.resolve("x.dcm.part"), "partial");
+
+    IndexProgress result = index.sync(root, p -> {}, () -> false);
+
+    assertThat(result.indexed()).isEqualTo(3);
+    assertThat(result.failed()).isEqualTo(2);
+    assertThat(result.scanned()).isEqualTo(5);
+    assertThat(result.done()).isTrue();
+    assertThat(index.count(root)).isEqualTo(3);
+  }
+
+  @Test
+  void directoryVanishingDuringWalkIsSkipped() throws Exception {
+    for (int i = 0; i < QrIndex.BATCH; i++) {
+      TestDicom.ct().write(root.resolve("a/" + i + ".dcm"));
+    }
+    Path gone = root.resolve("b");
+    TestDicom.ct().write(gone.resolve("x.dcm"));
+    TestDicom.ct().write(root.resolve("c/y.dcm"));
+
+    IndexProgress result = index.sync(root, p -> {
+      if (!p.done() && Files.exists(gone)) {
+        deleteTree(gone); // 第一批提交时删除尚未进入的目录 b
+      }
+    }, () -> false);
+
+    assertThat(result.done()).isTrue();
+    assertThat(result.indexed()).isEqualTo(QrIndex.BATCH + 1);
+    assertThat(result.failed()).isLessThanOrEqualTo(1); // 目录项可能已在列表中，访问失败时计 1
+  }
+
+  private static void deleteTree(Path dir) {
+    try (var s = Files.walk(dir)) {
+      for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) {
+        Files.delete(p);
+      }
+    } catch (java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+  }
+
+  @Test
+  void secondSyncOnlyReparsesChanged() throws Exception {
+    List<Path> files = new ArrayList<>();
+    for (int i = 0; i < 3; i++) {
+      files.add(TestDicom.ct().write(root.resolve(i + ".dcm")));
+    }
+    index.sync(root, p -> {}, () -> false);
+
+    IndexProgress again = index.sync(root, p -> {}, () -> false);
+    assertThat(again.unchanged()).isEqualTo(3);
+    assertThat(again.indexed()).isZero();
+
+    TestDicom.ct().set(Tag.StudyDescription, VR.LO, "changed and longer").write(files.get(0));
+    Files.delete(files.get(1));
+    IndexProgress changed = index.sync(root, p -> {}, () -> false);
+    assertThat(changed.indexed()).isEqualTo(1);
+    assertThat(changed.unchanged()).isEqualTo(1);
+    assertThat(changed.removed()).isEqualTo(1);
+    assertThat(index.count(root)).isEqualTo(2);
+  }
+
+  @Test
+  void headerExcludesPixelData() {
+    Path file = TestDicom.ct().patient("WANG^WU", "P9").write(root.resolve("a.dcm"));
+    index.sync(root, p -> {}, () -> false);
+
+    Attributes header = index.read(c -> {
+      try (var st = c.prepareStatement("SELECT header FROM instance WHERE path = ?")) {
+        st.setString(1, file.toRealPath().toString());
+        try (var rs = st.executeQuery()) {
+          rs.next();
+          return QrIndex.decode(rs.getBytes(1));
+        }
+      }
+    });
+    assertThat(header.contains(Tag.PixelData)).isFalse();
+    assertThat(header.getString(Tag.PatientName)).isEqualTo("WANG^WU");
+  }
+
+  @Test
+  void concurrentPutDuringSync() throws Exception {
+    for (int i = 0; i < 3; i++) {
+      TestDicom.ct().write(root.resolve("base" + i + ".dcm"));
+    }
+    var puts = CompletableFuture.runAsync(() -> {
+      for (int i = 0; i < 20; i++) {
+        index.put(root, TestDicom.ct().write(root.resolve("new/" + i + ".dcm")));
+      }
+    });
+    index.sync(root, p -> {}, () -> false);
+    puts.get();
+
+    assertThat(index.count(root)).isEqualTo(23);
+  }
+
+  @Test
+  void putIsVisibleWithoutSync() {
+    index.put(root, TestDicom.ct().write(root.resolve("one.dcm")));
+    assertThat(index.count(root)).isEqualTo(1);
+  }
+
+  @Test
+  void progressReportedPerBatch() {
+    for (int i = 0; i < 1_200; i++) {
+      TestDicom.ct().write(root.resolve("s/" + i + ".dcm"));
+    }
+    List<IndexProgress> seen = new ArrayList<>();
+
+    index.sync(root, seen::add, () -> false);
+
+    assertThat(seen).hasSizeGreaterThanOrEqualTo(3);
+    assertThat(seen.getLast().done()).isTrue();
+    assertThat(seen.getLast().indexed()).isEqualTo(1_200);
+  }
+
+  @Test
+  void cancelStopsBetweenBatches() {
+    for (int i = 0; i < 1_200; i++) {
+      TestDicom.ct().write(root.resolve("s/" + i + ".dcm"));
+    }
+    var batches = new AtomicInteger();
+
+    IndexProgress result = index.sync(root, p -> batches.incrementAndGet(), () -> batches.get() >= 1);
+
+    assertThat(result.done()).isFalse();
+    assertThat(index.count(root)).isEqualTo(500);
+  }
+}
