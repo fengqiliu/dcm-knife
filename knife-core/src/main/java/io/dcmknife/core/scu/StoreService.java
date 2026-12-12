@@ -7,6 +7,7 @@ import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.StatusExplainer;
 import io.dcmknife.core.diag.StatusInfo;
 import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.event.KnifeEvent;
 import io.dcmknife.core.net.AssociationFailure;
 import io.dcmknife.core.net.Connected;
@@ -62,6 +63,11 @@ public class StoreService {
   }
 
   public StoreResult run(StoreRequest req, EventSink events) {
+    return run(req, events, StopSignal.NEVER);
+  }
+
+  /** 与 {@link #run(StoreRequest, EventSink)} 相同；{@code stop} 被触发后不再发送新文件，其余文件记为 NOT_SENT（STOPPED）。 */
+  public StoreResult run(StoreRequest req, EventSink events, StopSignal stop) {
     long start = System.nanoTime();
     try (JobStore jobs = new JobStore(paths)) {
       Job job;
@@ -96,7 +102,7 @@ public class StoreService {
         skipped = skipped.stream().filter(s -> !done.contains(absolute(Path.of(s.path())))).toList();
       }
 
-      var run = new Run(job, jobs, events, items.size() + skipped.size());
+      var run = new Run(job, jobs, events, items.size() + skipped.size(), stop);
       for (FileFailure s : skipped) {
         run.record(new ItemResult(absolute(Path.of(s.path())).toString(), null, ItemResult.SKIPPED, null,
             s.code(), s.message()));
@@ -150,6 +156,10 @@ public class StoreService {
           notSent(batch.items(), run);
           continue;
         }
+        if (run.stop.stopped()) {
+          stopped(batch.items(), run);
+          continue;
+        }
         broken = !sendBatch(connector, batch, node, run);
       }
     }
@@ -173,6 +183,10 @@ public class StoreService {
     boolean ok = true;
     try {
       for (; index < batch.items().size(); index++) {
+        if (run.stop.stopped()) {
+          stopped(batch.items().subList(index, batch.items().size()), run);
+          break;
+        }
         StoreItem item = batch.items().get(index);
         try {
           run.record(sendOne(conn.as(), item));
@@ -258,6 +272,13 @@ public class StoreService {
     }
   }
 
+  private static void stopped(List<StoreItem> items, Run run) {
+    for (StoreItem item : items) {
+      run.record(new ItemResult(absolute(item.path()).toString(), item.sopInstanceUid(), ItemResult.NOT_SENT,
+          null, ErrorCode.STOPPED.name(), ErrorCode.STOPPED.message()));
+    }
+  }
+
   static Path absolute(Path p) {
     return p.toAbsolutePath().normalize();
   }
@@ -287,7 +308,10 @@ public class StoreService {
     private final List<ItemResult> failures = Collections.synchronizedList(new ArrayList<>());
     private final List<AssociationReport> associations = Collections.synchronizedList(new ArrayList<>());
 
-    Run(Job job, JobStore jobs, EventSink events, int total) {
+    private final StopSignal stop;
+
+    Run(Job job, JobStore jobs, EventSink events, int total, StopSignal stop) {
+      this.stop = stop;
       this.job = job;
       this.jobs = jobs;
       this.events = events;
