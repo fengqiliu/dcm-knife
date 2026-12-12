@@ -29,6 +29,12 @@
       <artifactId>javalin</artifactId>
       <version>7.3.0</version>
     </dependency>
+    <dependency>
+      <groupId>io.dcmknife</groupId>
+      <artifactId>knife-core</artifactId>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
   <build>
     <plugins>

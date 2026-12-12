@@ -119,6 +119,11 @@ public final class BatchRewriter {
       }
       Attributes result = transform.apply(dataset);
       Path output = inPlace ? file : namer.outputFor(target.outputDir(), relative, result);
+      if (!inPlace && Files.exists(output) && Files.isSameFile(output, file)) {
+        // 映射盘、UNC、8.3 短名、联接或符号链接指向同一文件时，路径字符串比较拦不住
+        throw new KnifeException(ErrorCode.INVALID_ARGUMENT,
+            "输出文件 " + output + " 与输入文件 " + file + " 是同一个文件；如需原地修改请用 --in-place");
+      }
       Attributes newFmi = result.createFileMetaInformation(ts == null ? UID.ExplicitVRLittleEndian : ts);
       if (fmi != null && fmi.containsValue(Tag.SourceApplicationEntityTitle)) {
         newFmi.setString(Tag.SourceApplicationEntityTitle, VR.AE,

@@ -50,6 +50,37 @@ class BatchRewriterTest {
   }
 
   @Test
+  void outputDirAliasingInputDirIsRejected(@TempDir Path d) throws Exception {
+    Path f = TestDicom.ct().patient("A", "P1").write(d.resolve("data/a.dcm"));
+    byte[] before = Files.readAllBytes(f);
+    Path alias = aliasOf(d.resolve("data"), d.resolve("alias"));
+    List<KnifeEvent> events = new ArrayList<>();
+
+    BatchSummary s = BatchRewriter.run(new BatchRewriter.Target(List.of(f), alias, false), SET_PATIENT_ID,
+        events::add);
+
+    assertThat(s.succeeded()).isZero();
+    assertThat(s.failures()).singleElement()
+        .satisfies(failure -> assertThat(failure.code()).isEqualTo(ErrorCode.INVALID_ARGUMENT.name()));
+    assertThat(Files.readAllBytes(f)).isEqualTo(before);
+  }
+
+  /** 为目录建立另一个路径：先试符号链接，Windows 上无权限时改用目录联接（mklink /J，不需要管理员权限）。 */
+  private static Path aliasOf(Path target, Path link) throws Exception {
+    try {
+      return Files.createSymbolicLink(link, target);
+    } catch (IOException | UnsupportedOperationException e) {
+      org.junit.jupiter.api.Assumptions.assumeTrue(
+          System.getProperty("os.name").startsWith("Windows"), "无法创建符号链接");
+      Process p = new ProcessBuilder("cmd", "/c", "mklink", "/J", link.toString(), target.toString())
+          .redirectErrorStream(true).start();
+      p.getInputStream().readAllBytes();
+      org.junit.jupiter.api.Assumptions.assumeTrue(p.waitFor() == 0 && Files.isDirectory(link), "无法创建目录联接");
+      return link;
+    }
+  }
+
+  @Test
   void inPlaceKeepsNumberedBackups(@TempDir Path d) throws IOException {
     Path f = TestDicom.ct().patient("A", "P1").write(d.resolve("a.dcm"));
     var target = new BatchRewriter.Target(List.of(f), null, true);

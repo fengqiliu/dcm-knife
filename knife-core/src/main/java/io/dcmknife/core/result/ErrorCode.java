@@ -37,6 +37,8 @@ public enum ErrorCode {
   CONFIRMATION_REQUIRED(3, "该操作需要确认", "按提示加上确认参数后重新运行"),
   PRODUCTION_CONFIRMATION_MISMATCH(
       3, "目标是生产节点，确认参数与节点名不一致", "加上 --confirm-production <节点名>，节点名必须与目标一致"),
+  NO_PIXEL_DATA(1, "文件没有像素数据，无法生成缩略图", "这类文件（如结构化报告、KOS）本身不含图像"),
+  PREVIEW_UNSUPPORTED(1, "此平台不支持该压缩格式预览", "不影响查看 tag、修改和发送；需要预览时可先用其他工具解压缩"),
   TOO_MANY_FILES_FOR_JSON(2, "文件太多，不适合一次输出为 JSON", "改用 --format jsonl 逐行输出");
 
   private final int exitCode;

@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicLong;
 import org.dcm4che3.data.Attributes;
+import org.dcm4che3.data.Fragments;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.UID;
 import org.dcm4che3.data.VR;
@@ -159,6 +160,29 @@ public final class TestDicom {
       Attributes fmi = dataset.createFileMetaInformation(UID.ExplicitVRLittleEndian);
       try (var out = new DicomOutputStream(file.toFile())) {
         out.writeDataset(fmi, dataset);
+      }
+      return file;
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /**
+   * 把数据集写成封装像素文件：{@code PixelData} 换成空偏移表加一个片段 {@code frame}，传输语法为 {@code tsuid}。
+   * 用来构造 JPEG、JPEG 2000 等压缩文件。
+   */
+  public static Path writeEncapsulated(Path file, Attributes dataset, String tsuid, byte[] frame) {
+    try {
+      createParent(file);
+      Attributes ds = new Attributes(dataset);
+      ds.remove(Tag.PixelData);
+      Fragments fragments = ds.newFragments(Tag.PixelData, VR.OB, 2);
+      fragments.add(new byte[0]);
+      byte[] even = frame.length % 2 == 0 ? frame : java.util.Arrays.copyOf(frame, frame.length + 1);
+      fragments.add(even);
+      Attributes fmi = ds.createFileMetaInformation(tsuid);
+      try (var out = new DicomOutputStream(file.toFile())) {
+        out.writeDataset(fmi, ds);
       }
       return file;
     } catch (IOException e) {
