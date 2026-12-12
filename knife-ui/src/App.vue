@@ -4,12 +4,14 @@ import NodesPage from './NodesPage.vue'
 import FilesPage from './FilesPage.vue'
 import SendPage from './SendPage.vue'
 import BatchPage from './BatchPage.vue'
+import ScpPage from './ScpPage.vue'
 
 const pages = [
   { hash: '#/nodes', title: '节点管理', component: NodesPage },
   { hash: '#/files', title: '文件检查', component: FilesPage },
   { hash: '#/send', title: '发送', component: SendPage },
   { hash: '#/batch', title: '批处理', component: BatchPage },
+  { hash: '#/scp', title: '模拟服务', component: ScpPage },
 ]
 const hash = ref(location.hash)
 const current = computed(() => pages.find(page => page.hash === hash.value) || pages[0])

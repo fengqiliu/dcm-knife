@@ -10,6 +10,7 @@ import io.dcmknife.core.config.NodeStore;
 import io.dcmknife.core.scp.StorageScp;
 import io.dcmknife.core.scp.StorageScpOptions;
 import io.dcmknife.testing.TestDicom;
+import io.dcmknife.testing.TestFinder;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -23,7 +24,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
+import org.dcm4che3.data.UID;
 import org.dcm4che3.data.VR;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,7 +60,9 @@ class TaskApiTest {
   @AfterEach
   void stop() {
     http.close();
-    server.close();
+    if (server != null) {
+      server.close();
+    }
     scp.stop();
   }
 
@@ -231,6 +236,112 @@ class TaskApiTest {
   @Test
   void unknownTaskIs404() throws Exception {
     assertThat(get("/api/tasks/nope").statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  void simulatedListenersReceiveAndQueryIndependently() throws Exception {
+    String store = "/api/scp/store";
+    String mwl = "/api/scp/mwl";
+    Path target = data.resolve("received");
+    var options = Map.of("aet", "LOCAL", "port", 0, "path", target.toString());
+    var started = json(post(store + "/start", options));
+    int port = started.at("/summary/port").asInt();
+    assertThat(port).as(started.toString()).isPositive();
+    assertThat(post(store + "/start", options).statusCode()).isEqualTo(400);
+    nodes.add(new Node("local", "LOCAL", "127.0.0.1", port, false, null, null), false);
+
+    Path file = Files.writeString(data.resolve("list.json"), "[{\"patientId\":\"P1\"}]");
+    var worklist = Map.of("aet", "MYRIS", "port", 0, "path", file.toString());
+    int findPort = json(post(mwl + "/start", worklist)).at("/summary/port").asInt();
+    var task = json(post("/api/tasks/store", Map.of("node", "local", "inputs", List.of(cts("ct", 2).toString()))));
+    assertThat(await(task.path("id").asText()).at("/result/succeeded").asInt()).isEqualTo(2);
+    var stopped = json(post(store + "/stop", Map.of()));
+    assertThat(stopped.path("running").asBoolean()).isFalse();
+    assertThat(stopped.at("/summary/filesStored").asInt()).isEqualTo(2);
+    assertThat(stopped.path("events").toString()).contains("file_stored", "scp_stopped");
+    try (var files = Files.walk(target)) {
+      assertThat(files.filter(Files::isRegularFile).count()).isEqualTo(2);
+    }
+    var keys = new Attributes();
+    keys.setNull(Tag.PatientID, VR.LO);
+    var matches = TestFinder.find(findPort, "MYRIS", UID.ModalityWorklistInformationModelFind, keys);
+    assertThat(matches).extracting(a -> a.getString(Tag.PatientID)).containsExactly("P1");
+    assertThat(json(get(mwl)).path("events").toString()).contains("mwl_query");
+    var restart = Map.of("aet", "LOCAL", "port", port, "path", target.toString());
+    assertThat(json(post(store + "/start", restart)).path("events").size()).isEqualTo(1);
+  }
+
+  @Test
+  void failedStartLeavesListenerIdle() throws Exception {
+    Path file = data.resolve("list.json");
+    var options = Map.of("aet", "RIS", "port", scp.port(), "path", file.toString());
+    for (String invalid : List.of("null", "[null]", "[] []")) {
+      Files.writeString(file, invalid);
+      assertThat(post("/api/scp/mwl/start", options).statusCode()).isEqualTo(400);
+    }
+    Files.writeString(file, "[]");
+    assertThat(post("/api/scp/mwl/start", options).statusCode()).isEqualTo(409);
+    assertThat(json(get("/api/scp/mwl")).path("running").asBoolean()).isFalse();
+  }
+
+  @Test
+  void closingUiReleasesListenerPort() throws Exception {
+    var options = Map.of("aet", "LOCAL", "port", 0, "path", data.toString());
+    int port = json(post("/api/scp/store/start", options)).at("/summary/port").asInt();
+    assertThat(port).isPositive();
+    server.close();
+    server = null;
+    try (var socket = new java.net.ServerSocket(port, 1, java.net.InetAddress.getByName("127.0.0.1"))) {
+      assertThat(socket.isBound()).isTrue();
+    }
+  }
+
+  @Test
+  void worklistEditsReloadDuringFindAndRejectStaleSaves() throws Exception {
+    String api = "/api/scp/mwl/worklist/";
+    Path path = data.resolve("new.json");
+    var file = Map.of("path", path.toString());
+    var empty = json(post(api + "open", file));
+    assertThat(empty.path("revision").asText()).isEqualTo("new");
+    assertThat(path).doesNotExist();
+    var rows = json(post(api + "import", Map.of("format", "csv",
+        "text", "patientId,patientName,modality\nP01,\"测试,一\",CT\n")));
+    assertThat(rows.at("/0/patientName").asText()).isEqualTo("测试,一");
+    var draft = Map.of("path", path.toString(), "document", Map.of("revision", "new", "entries", rows));
+    var saved = json(post(api + "save", draft));
+    assertThat(post(api + "save", draft).statusCode()).isEqualTo(400);
+    int port = json(post("/api/scp/mwl/start", Map.of("path", path.toString(), "aet", "RIS", "port", 0)))
+        .at("/summary/port").asInt();
+    var keys = new Attributes();
+    keys.setNull(Tag.PatientID, VR.LO);
+    assertThat(TestFinder.find(port, "RIS", UID.ModalityWorklistInformationModelFind, keys))
+        .extracting(a -> a.getString(Tag.PatientID)).containsExactly("P01");
+    var changed = Map.of("revision", saved.path("revision"), "entries", List.of(Map.of("patientId", "P02")));
+    assertThat(post(api + "save", Map.of("path", path.toString(), "document", changed)).statusCode()).isEqualTo(200);
+    assertThat(TestFinder.find(port, "RIS", UID.ModalityWorklistInformationModelFind, keys))
+        .extracting(a -> a.getString(Tag.PatientID)).containsExactly("P02");
+    Files.writeString(path, "[]");
+    assertThat(post(api + "save", Map.of("path", path.toString(), "document", saved)).statusCode()).isEqualTo(400);
+    assertThat(Files.readString(path)).isEqualTo("[]");
+  }
+
+  @Test
+  void csvRoundTripPreservesFieldsAndAllowsRemovingLastRow() throws Exception {
+    String api = "/api/scp/mwl/worklist/";
+    String path = data.resolve("worklist.csv").toString();
+    var entries = json(post(api + "import", Map.of("format", "json",
+        "text", "[{\"patientName\":\"张,三\",\"patientId\":\"001\",\"scheduledProcedureStepId\":\"007\"}]")));
+    var doc = Map.of("revision", "new", "entries", entries);
+    var result = post(api + "save", Map.of("path", path, "document", doc));
+    assertThat(result.statusCode()).as(result.body()).isEqualTo(200);
+    var reopened = json(post(api + "open", Map.of("path", path)));
+    assertThat(reopened.at("/entries/0/patientName").asText()).isEqualTo("张,三");
+    assertThat(reopened.at("/entries/0/scheduledProcedureStepId").asText()).isEqualTo("007");
+    var cleared = Map.of("revision", reopened.path("revision"), "entries", List.of());
+    assertThat(post(api + "save", Map.of("path", path, "document", cleared)).statusCode()).isEqualTo(200);
+    assertThat(json(post(api + "open", Map.of("path", path))).path("entries").size()).isZero();
+    assertThat(Files.readString(Path.of(path))).contains("patientId");
+    assertThat(post(api + "import", Map.of("format", "json", "text", "[null]")).statusCode()).isEqualTo(400);
   }
 
   private Path cts(String name, int n) {
