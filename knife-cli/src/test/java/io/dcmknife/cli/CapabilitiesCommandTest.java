@@ -71,7 +71,7 @@ class CapabilitiesCommandTest {
   void commandsDescribeSubcommandsOptionsAndFormats() {
     var j = CliHarness.run("capabilities", "--format", "json").stdoutJson();
     var scp = command(j, "scp");
-    assertThat(names(scp.path("subcommands"))).containsExactlyInAnyOrder("store", "mwl");
+    assertThat(names(scp.path("subcommands"))).containsExactlyInAnyOrder("store", "mwl", "qr");
     assertThat(names(command(j, "node").path("subcommands"))).containsExactlyInAnyOrder("add", "list", "rm");
 
     var move = command(j, "move");
