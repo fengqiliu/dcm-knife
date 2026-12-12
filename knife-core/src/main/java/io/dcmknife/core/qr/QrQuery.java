@@ -75,6 +75,11 @@ public final class QrQuery {
   public List<IndexedInstance> locate(QrModel model, Attributes keys) throws DicomServiceException {
     QrLevel level = level(model, keys);
     require(keys, level.uniqueKey, level + " 级获取需要 " + keyword(level.uniqueKey));
+    String[] unique = keys.getStrings(level.uniqueKey);
+    if (Arrays.stream(unique).anyMatch(v -> v != null && (v.indexOf('*') >= 0 || v.indexOf('?') >= 0))) {
+      throw new DicomServiceException(Status.IdentifierDoesNotMatchSOPClass,
+          "获取时 " + keyword(level.uniqueKey) + " 不能使用通配符，请先查询再按具体值获取");
+    }
     List<Object> params = new ArrayList<>();
     String sql = "SELECT path, sop_cuid, sop_iuid, ts FROM instance WHERE " + where(keys, params) + " ORDER BY rowid";
     return index.read(c -> {

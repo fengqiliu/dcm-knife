@@ -1,6 +1,5 @@
 package io.dcmknife.core.qr;
 
-import io.dcmknife.core.dicom.DicomFiles;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
 import java.io.ByteArrayInputStream;
@@ -16,14 +15,12 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.UID;
@@ -116,54 +113,22 @@ public final class QrIndex implements AutoCloseable {
     long start = System.nanoTime();
     String rootKey = rootKey(root, true);
     Map<String, long[]> known = read(c -> loadKnown(c, rootKey));
-    Set<String> seen = new HashSet<>();
-    long scanned = 0;
-    long indexed = 0;
-    long unchanged = 0;
-    long failed = 0;
-    List<Row> pending = new ArrayList<>();
-    int inBatch = 0;
-    try (Stream<Path> files = DicomFiles.walk(List.of(Path.of(rootKey)))) {
-      Iterator<Path> it = files.iterator();
-      while (it.hasNext()) {
-        Path f = it.next();
-        if (f.getFileName().toString().endsWith(".part")) {
-          continue;
-        }
-        scanned++;
-        inBatch++;
-        String key = f.toString();
-        seen.add(key);
-        try {
-          long size = Files.size(f);
-          long mtime = Files.getLastModifiedTime(f).toMillis();
-          long[] old = known.get(key);
-          if (old != null && old[0] == size && old[1] == mtime) {
-            unchanged++;
-          } else {
-            Row row = parse(rootKey, f, size, mtime);
-            if (row == null) {
-              failed++;
-            } else {
-              pending.add(row);
-              indexed++;
-            }
-          }
-        } catch (IOException | RuntimeException e) {
-          LOG.debug("索引跳过 {}：{}", f, e.getMessage());
-          failed++;
-        }
-        if (inBatch == BATCH) {
-          write(pending);
-          pending.clear();
-          inBatch = 0;
-          listener.accept(new IndexProgress(scanned, indexed, unchanged, 0, failed, ms(start), false));
-          if (cancelled.getAsBoolean()) {
-            return new IndexProgress(scanned, indexed, unchanged, 0, failed, ms(start), false);
-          }
-        }
-      }
+    var walk = new Walk(rootKey, known, listener, cancelled, start);
+    try {
+      // walkFileTree：无法打开的目录回调 visitFileFailed，计入 failed 后继续；不跟随符号链接
+      Files.walkFileTree(Path.of(rootKey), walk);
+    } catch (IOException e) {
+      throw new KnifeException(ErrorCode.IO_ERROR, "无法遍历目录 " + rootKey + "：" + e.getMessage(), e);
     }
+    if (walk.stopped) {
+      return walk.progress(false);
+    }
+    List<Row> pending = walk.pending;
+    Set<String> seen = walk.seen;
+    long scanned = walk.scanned;
+    long indexed = walk.indexed;
+    long unchanged = walk.unchanged;
+    long failed = walk.failed;
     write(pending);
     List<String> gone = known.keySet().stream().filter(k -> !seen.contains(k)).toList();
     withLock(c -> {
@@ -256,6 +221,84 @@ public final class QrIndex implements AutoCloseable {
       LOG.warn("关闭索引库失败：{}", e.getMessage());
     } finally {
       lock.unlock();
+    }
+  }
+
+  /** 一次同步的遍历状态：逐个文件比较或解析，每 {@value #BATCH} 个文件提交一次。 */
+  private final class Walk extends java.nio.file.SimpleFileVisitor<Path> {
+    final String root;
+    final Map<String, long[]> known;
+    final Consumer<IndexProgress> listener;
+    final BooleanSupplier cancelled;
+    final long start;
+    final Set<String> seen = new HashSet<>();
+    final List<Row> pending = new ArrayList<>();
+    long scanned;
+    long indexed;
+    long unchanged;
+    long failed;
+    int inBatch;
+    boolean stopped;
+
+    Walk(String root, Map<String, long[]> known, Consumer<IndexProgress> listener, BooleanSupplier cancelled,
+        long start) {
+      this.root = root;
+      this.known = known;
+      this.listener = listener;
+      this.cancelled = cancelled;
+      this.start = start;
+    }
+
+    IndexProgress progress(boolean done) {
+      return new IndexProgress(scanned, indexed, unchanged, 0, failed, ms(start), done);
+    }
+
+    @Override
+    public java.nio.file.FileVisitResult visitFile(Path f, java.nio.file.attribute.BasicFileAttributes attrs) {
+      if (!attrs.isRegularFile() || f.getFileName().toString().endsWith(".part")) {
+        return java.nio.file.FileVisitResult.CONTINUE;
+      }
+      scanned++;
+      inBatch++;
+      String key = f.toString();
+      seen.add(key);
+      try {
+        long size = attrs.size();
+        long mtime = attrs.lastModifiedTime().toMillis();
+        long[] old = known.get(key);
+        if (old != null && old[0] == size && old[1] == mtime) {
+          unchanged++;
+        } else {
+          Row row = parse(root, f, size, mtime);
+          if (row == null) {
+            failed++;
+          } else {
+            pending.add(row);
+            indexed++;
+          }
+        }
+      } catch (IOException | RuntimeException e) {
+        LOG.debug("索引跳过 {}：{}", f, e.getMessage());
+        failed++;
+      }
+      if (inBatch == BATCH) {
+        write(pending);
+        pending.clear();
+        inBatch = 0;
+        listener.accept(progress(false));
+        if (cancelled.getAsBoolean()) {
+          stopped = true;
+          return java.nio.file.FileVisitResult.TERMINATE;
+        }
+      }
+      return java.nio.file.FileVisitResult.CONTINUE;
+    }
+
+    @Override
+    public java.nio.file.FileVisitResult visitFileFailed(Path f, IOException e) {
+      LOG.warn("索引跳过无法读取的 {}：{}", f, e.getMessage());
+      failed++;
+      return java.nio.file.FileVisitResult.CONTINUE;
     }
   }
 

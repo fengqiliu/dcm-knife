@@ -59,6 +59,8 @@ public final class QrScp extends ScpBase {
     this.index = index;
     this.destinations = destinations;
     ae.setAssociationInitiator(true);
+    // C-MOVE 子关联从这条连接发出；不指定时 dcm4che 会绑定到监听地址（界面中为 127.0.0.1），连不上其他机器
+    ae.getConnections().getFirst().setClientBindAddress("0.0.0.0");
     for (QrModel model : QrModel.values()) {
       for (String cuid : List.of(model.find, model.move, model.get)) {
         ae.addTransferCapability(new TransferCapability(null, cuid, TransferCapability.Role.SCP, "*"));
@@ -224,6 +226,19 @@ public final class QrScp extends ScpBase {
       super(dimse, rqas, pc, rqCmd, insts, storeas);
       this.destination = destination;
       setSendPendingRSP(true);
+    }
+
+    /**
+     * 只用对方为该 SOP 类接受的、与文件相同的传输语法。在这里抛出只让当前子操作失败；默认实现不检查，
+     * 之后在 C-STORE 时才失败，dcm4che 会把当前及其后的全部实例都记为失败。
+     */
+    @Override
+    protected String selectTransferSyntaxFor(Association storeas, InstanceLocator inst) throws Exception {
+      if (storeas.getTransferSyntaxesFor(inst.cuid).contains(inst.tsuid)) {
+        return inst.tsuid;
+      }
+      throw new org.dcm4che3.net.NoPresentationContextException(
+          "对方未接受 SOP 类 " + inst.cuid + " 的传输语法 " + inst.tsuid);
     }
 
     /**

@@ -184,6 +184,16 @@ class QrQueryTest {
   }
 
   @Test
+  void locateRejectsWildcardUniqueKey() {
+    for (var k : List.of(keys("STUDY", Tag.StudyInstanceUID, VR.UI, "*"),
+        keys("PATIENT", Tag.PatientID, VR.LO, "P?"))) {
+      assertThatThrownBy(() -> query.locate(QrModel.PATIENT_ROOT, k))
+          .isInstanceOfSatisfying(DicomServiceException.class,
+              e -> assertThat(e.getStatus()).isEqualTo(Status.IdentifierDoesNotMatchSOPClass));
+    }
+  }
+
+  @Test
   void modelFromSopClass() {
     assertThat(QrModel.ofFind("1.2.840.10008.5.1.4.1.2.1.1")).isEqualTo(QrModel.PATIENT_ROOT);
     assertThat(QrModel.ofMove("1.2.840.10008.5.1.4.1.2.2.2")).isEqualTo(QrModel.STUDY_ROOT);

@@ -58,6 +58,36 @@ class QrIndexTest {
   }
 
   @Test
+  void directoryVanishingDuringWalkIsSkipped() throws Exception {
+    for (int i = 0; i < QrIndex.BATCH; i++) {
+      TestDicom.ct().write(root.resolve("a/" + i + ".dcm"));
+    }
+    Path gone = root.resolve("b");
+    TestDicom.ct().write(gone.resolve("x.dcm"));
+    TestDicom.ct().write(root.resolve("c/y.dcm"));
+
+    IndexProgress result = index.sync(root, p -> {
+      if (!p.done() && Files.exists(gone)) {
+        deleteTree(gone); // 第一批提交时删除尚未进入的目录 b
+      }
+    }, () -> false);
+
+    assertThat(result.done()).isTrue();
+    assertThat(result.indexed()).isEqualTo(QrIndex.BATCH + 1);
+    assertThat(result.failed()).isLessThanOrEqualTo(1); // 目录项可能已在列表中，访问失败时计 1
+  }
+
+  private static void deleteTree(Path dir) {
+    try (var s = Files.walk(dir)) {
+      for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) {
+        Files.delete(p);
+      }
+    } catch (java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+  }
+
+  @Test
   void secondSyncOnlyReparsesChanged() throws Exception {
     List<Path> files = new ArrayList<>();
     for (int i = 0; i < 3; i++) {

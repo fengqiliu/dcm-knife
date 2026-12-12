@@ -168,6 +168,28 @@ class QrScpIT {
     });
   }
 
+  /** 监听 127.0.0.1 时，发往其他地址的 C-MOVE 子关联不能也绑定在 127.0.0.1 上。 */
+  @Test
+  void loopbackListenerMovesToNonLoopbackDestination() throws Exception {
+    String lan = java.net.NetworkInterface.networkInterfaces()
+        .filter(n -> { try { return n.isUp() && !n.isLoopback(); } catch (java.net.SocketException e) { return false; } })
+        .flatMap(java.net.NetworkInterface::inetAddresses)
+        .filter(a -> a instanceof java.net.Inet4Address && !a.isLoopbackAddress() && !a.isLinkLocalAddress())
+        .map(java.net.InetAddress::getHostAddress).findFirst().orElse(null);
+    org.junit.jupiter.api.Assumptions.assumeTrue(lan != null, "本机没有非回环 IPv4 地址");
+    Path recv = home.resolve("recv");
+    var dest = new StorageScp(new StorageScpOptions("DEST", "0.0.0.0", 0, recv, Set.of(), Set.of(), Set.of(),
+        null), e -> { }, null);
+    dest.start();
+    closeables.add(dest::stop);
+    new NodeStore(paths).add(new Node("dest", "DEST", lan, dest.port(), false, null, null), false);
+    start();
+    try (var c = connector()) {
+      var r = new RetrieveService().move(c, study(qrNode(), "DEST", null));
+      assertThat(r.completed()).as("目标 " + lan + "，状态 " + r.finalStatus()).isEqualTo(3);
+    }
+  }
+
   @Test
   void moveUnknownDestinationReturnsA801() {
     start();
@@ -202,7 +224,7 @@ class QrScpIT {
   @Test
   void getUnnegotiatedSopClassFailsOnlyThatSubOperation() throws Exception {
     TestDicom.ct().patient("ZHANG^SAN", "P1").study(STUDY).series(SERIES).sop(SERIES + ".9")
-        .set(Tag.SOPClassUID, VR.UI, PRIVATE_SOP_CLASS).write(dir.resolve("private.dcm"));
+        .set(Tag.SOPClassUID, VR.UI, PRIVATE_SOP_CLASS).write(dir.resolve("0private.dcm")); // 排在最前，后续实例不应受影响
     start();
     try (var c = connector()) {
       var r = new RetrieveService().get(c, study(qrNode(), null, home.resolve("out")), e -> { });
