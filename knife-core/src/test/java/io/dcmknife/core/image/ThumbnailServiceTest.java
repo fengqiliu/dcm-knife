@@ -1,0 +1,114 @@
+package io.dcmknife.core.image;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.dcmknife.core.result.ErrorCode;
+import io.dcmknife.core.result.KnifeException;
+import io.dcmknife.testing.TestDicom;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import javax.imageio.ImageIO;
+import org.dcm4che3.data.Attributes;
+import org.dcm4che3.data.Tag;
+import org.dcm4che3.data.UID;
+import org.dcm4che3.data.VR;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ThumbnailServiceTest {
+  @TempDir Path dir;
+
+  private final ThumbnailService service = new ThumbnailService();
+
+  @Test
+  void rendersUncompressedFirstFrame() throws Exception {
+    Path file = TestDicom.ct().write(dir.resolve("a.dcm"));
+
+    BufferedImage img = read(service.png(file, 256));
+
+    assertThat(img.getWidth()).isEqualTo(8);
+    assertThat(img.getHeight()).isEqualTo(8);
+  }
+
+  @Test
+  void scalesDownToMaxSize() throws Exception {
+    TestDicom d = TestDicom.ct()
+        .set(Tag.Rows, VR.US, "512").set(Tag.Columns, VR.US, "300")
+        .set(Tag.WindowCenter, VR.DS, "40").set(Tag.WindowWidth, VR.DS, "400");
+    d.attributes().setBytes(Tag.PixelData, VR.OW, new byte[512 * 300 * 2]);
+    Path file = d.write(dir.resolve("big.dcm"));
+
+    BufferedImage img = read(service.png(file, 256));
+
+    assertThat(img.getWidth()).isEqualTo(150);
+    assertThat(img.getHeight()).isEqualTo(256);
+  }
+
+  @Test
+  void rendersBaselineJpeg() throws Exception {
+    var gray = new BufferedImage(16, 16, BufferedImage.TYPE_BYTE_GRAY);
+    var jpeg = new ByteArrayOutputStream();
+    ImageIO.write(gray, "jpeg", jpeg);
+    Attributes ds = TestDicom.ct().attributes();
+    ds.setInt(Tag.Rows, VR.US, 16);
+    ds.setInt(Tag.Columns, VR.US, 16);
+    ds.setInt(Tag.BitsAllocated, VR.US, 8);
+    ds.setInt(Tag.BitsStored, VR.US, 8);
+    ds.setInt(Tag.HighBit, VR.US, 7);
+    Path file = TestDicom.writeEncapsulated(dir.resolve("j.dcm"), ds, UID.JPEGBaseline8Bit, jpeg.toByteArray());
+
+    BufferedImage img = read(service.png(file, 256));
+
+    assertThat(img.getWidth()).isEqualTo(16);
+    assertThat(img.getHeight()).isEqualTo(16);
+  }
+
+  @Test
+  void jpeg2000IsUnsupported() {
+    Path file = TestDicom.writeEncapsulated(dir.resolve("j2k.dcm"), TestDicom.ct().attributes(),
+        UID.JPEG2000, new byte[] {(byte) 0xFF, 0x4F, (byte) 0xFF, 0x51});
+
+    assertThatThrownBy(() -> service.png(file, 256))
+        .isInstanceOfSatisfying(KnifeException.class,
+            e -> assertThat(e.code()).isEqualTo(ErrorCode.PREVIEW_UNSUPPORTED));
+  }
+
+  @Test
+  void missingPixelDataIsReported() {
+    Attributes ds = TestDicom.ct().attributes();
+    ds.remove(Tag.PixelData);
+    Path file = TestDicom.writeAttributes(dir.resolve("sr.dcm"), ds);
+
+    assertThatThrownBy(() -> service.png(file, 256))
+        .isInstanceOfSatisfying(KnifeException.class,
+            e -> assertThat(e.code()).isEqualTo(ErrorCode.NO_PIXEL_DATA));
+  }
+
+  @Test
+  void notDicomIsReported() throws Exception {
+    Path file = Files.writeString(dir.resolve("a.txt"), "hello, not dicom at all");
+
+    assertThatThrownBy(() -> service.png(file, 256))
+        .isInstanceOfSatisfying(KnifeException.class,
+            e -> assertThat(e.code()).isEqualTo(ErrorCode.NOT_DICOM));
+  }
+
+  @Test
+  void rejectsOutOfRangeSize() {
+    Path file = TestDicom.ct().write(dir.resolve("a.dcm"));
+
+    assertThatThrownBy(() -> service.png(file, 16))
+        .isInstanceOfSatisfying(KnifeException.class,
+            e -> assertThat(e.code()).isEqualTo(ErrorCode.INVALID_ARGUMENT));
+  }
+
+  private static BufferedImage read(byte[] png) throws Exception {
+    BufferedImage img = ImageIO.read(new ByteArrayInputStream(png));
+    assertThat(img).isNotNull();
+    return img;
+  }
+}
