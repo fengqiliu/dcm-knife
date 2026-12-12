@@ -6,6 +6,8 @@ import io.dcmknife.core.diag.StatusExplainer;
 import io.dcmknife.core.diag.StatusInfo;
 import io.dcmknife.core.dicom.TagPath;
 import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.event.KnifeEvent;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.net.AssociationFailure;
 import io.dcmknife.core.net.Connected;
 import io.dcmknife.core.net.ScuConnector;
@@ -35,10 +37,22 @@ import org.dcm4che3.net.pdu.PresentationContext;
 import org.dcm4che3.net.service.BasicCStoreSCP;
 
 /**
- * C-MOVE（对方向另一个 AE 发送）和 C-GET（对方在同一关联上发回 C-STORE），都使用 Study Root 模型。
+ * C-MOVE（对方向另一个 AE 发送）和 C-GET（对方在同一关联上发回 C-STORE），默认使用 Study Root 模型。
  * 子操作计数取自最后一个带计数的响应。
  */
 public class RetrieveService {
+  private final EventSink progress;
+  private final StopSignal stop;
+
+  public RetrieveService() {
+    this(EventSink.NOOP, StopSignal.NEVER);
+  }
+
+  public RetrieveService(EventSink progress, StopSignal stop) {
+    this.progress = progress;
+    this.stop = stop;
+  }
+
   private static final Pattern UID_FORMAT = Pattern.compile("[0-9]+(\\.[0-9]+)*");
 
   /**
@@ -52,12 +66,32 @@ public class RetrieveService {
 
   public RetrieveResult move(ScuConnector connector, RetrieveRequest req) {
     validateLevel(req);
+    return moveWithModel(connector, req, UID.StudyRootQueryRetrieveInformationModelMove);
+  }
+
+  /** Patient Root 查询结果使用相同模型获取，避免把患者级请求降级为检查级。 */
+  public RetrieveResult movePatientRoot(ScuConnector connector, RetrieveRequest req) {
+    validatePatientRoot(req);
+    return moveWithModel(connector, req, UID.PatientRootQueryRetrieveInformationModelMove);
+  }
+
+  private static void validatePatientRoot(RetrieveRequest req) {
+    if (req.level() != Level.PATIENT) validateLevel(req);
+    String id = req.keys().entrySet().stream()
+        .filter(e -> e.getKey().isTopLevel() && e.getKey().leafTag() == Tag.PatientID)
+        .map(Map.Entry::getValue).filter(java.util.Objects::nonNull).findFirst().orElse("");
+    if (id.isBlank() || id.contains("*") || id.contains("?") || id.contains("\\")) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "Patient Root 获取需要单个明确的患者 ID");
+    }
+  }
+
+  private RetrieveResult moveWithModel(ScuConnector connector, RetrieveRequest req, String cuid) {
     String dest = req.destinationAet();
     if (dest == null || dest.isBlank() || dest.length() > 16 || dest.indexOf('\\') >= 0) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--dest 必须是 1–16 个字符的 AE Title，且不含反斜杠");
     }
     ProductionGuard.check(req.node(), req.confirmProduction());
-    String cuid = UID.StudyRootQueryRetrieveInformationModelMove;
+
     var rq = new AAssociateRQ();
     rq.addPresentationContext(new PresentationContext(1, cuid, UID.ExplicitVRLittleEndian,
         UID.ImplicitVRLittleEndian));
@@ -70,6 +104,15 @@ public class RetrieveService {
 
   public RetrieveResult get(ScuConnector connector, RetrieveRequest req, EventSink events) {
     validateLevel(req);
+    return getWithModel(connector, req, events, UID.StudyRootQueryRetrieveInformationModelGet);
+  }
+
+  public RetrieveResult getPatientRoot(ScuConnector connector, RetrieveRequest req, EventSink events) {
+    validatePatientRoot(req);
+    return getWithModel(connector, req, events, UID.PatientRootQueryRetrieveInformationModelGet);
+  }
+
+  private RetrieveResult getWithModel(ScuConnector connector, RetrieveRequest req, EventSink events, String cuid) {
     if (req.outputDir() == null) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请指定收图目录");
     }
@@ -83,7 +126,7 @@ public class RetrieveService {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "表示上下文共 " + pcs + " 个，超过上限 "
           + StorageSopClasses.MAX_PRESENTATION_CONTEXTS + "；请减少 --sop-class");
     }
-    String cuid = UID.StudyRootQueryRetrieveInformationModelGet;
+
     var rq = new AAssociateRQ();
     rq.addPresentationContext(new PresentationContext(1, cuid, UID.ExplicitVRLittleEndian,
         UID.ImplicitVRLittleEndian));
@@ -94,7 +137,7 @@ public class RetrieveService {
     return run(connector, req, rq, "C-GET", stored, (as, handler) -> {
       var syntaxes = as.getTransferSyntaxesFor(cuid);
       if (syntaxes.isEmpty()) {
-        throw new KnifeException(ErrorCode.NO_ACCEPTED_PRESENTATION_CONTEXT, "对方未接受 Study Root C-GET 表示上下文")
+        throw new KnifeException(ErrorCode.NO_ACCEPTED_PRESENTATION_CONTEXT, "对方未接受所选模型的 C-GET 表示上下文")
             .withHint("查看诊断报告的表示上下文，确认对端启用了 Study Root C-GET 及兼容的传输语法");
       }
       as.cget(cuid, Priority.NORMAL, keys, syntaxes.iterator().next(), handler);
@@ -114,11 +157,19 @@ public class RetrieveService {
       return new RetrieveResult(0, 0, 0, 0, null, List.of(), List.of(), f.report(), f.error());
     }
     try (conn) {
-      var handler = new Collector(conn.as());
+      var handler = new Collector(conn.as(), progress);
       KnifeError error = null;
       try {
+        if (stop.stopped()) {
+          return new RetrieveResult(0, 0, 0, 0, null, List.of(), List.of(), conn.finish(), null);
+        }
         invocation.send(conn.as(), handler);
-        conn.as().waitForOutstandingRSP();
+        Runnable detach = stop.onStop(() -> handler.requestCancel(conn.as()));
+        try {
+          conn.as().waitForOutstandingRSP();
+        } finally {
+          detach.run();
+        }
         conn.report().operationDone();
         if (handler.finalStatus == null) {
           error = ErrorCode.PEER_CLOSED.toError("没有收到最终响应");
@@ -189,8 +240,21 @@ public class RetrieveService {
     volatile StatusInfo finalStatus;
     volatile List<String> failedUids = List.of();
 
-    Collector(Association as) {
+    private final EventSink progress;
+
+    Collector(Association as, EventSink progress) {
       super(as.nextMessageID());
+      this.progress = progress;
+    }
+
+    void requestCancel(Association as) {
+      if (finalStatus != null) return;
+      try {
+        cancel(as);
+        progress.emit(KnifeEvent.of("retrieve_cancel", Map.of("cancel", "SENT")));
+      } catch (IOException | RuntimeException e) {
+        progress.emit(KnifeEvent.of("retrieve_cancel", Map.of("cancel", "SEND_FAILED")));
+      }
     }
 
     @Override
@@ -201,7 +265,11 @@ public class RetrieveService {
       warning = cmd.getInt(Tag.NumberOfWarningSuboperations, warning);
       remaining = cmd.getInt(Tag.NumberOfRemainingSuboperations, remaining);
       int status = cmd.getInt(Tag.Status, -1);
-      if (!Status.isPending(status)) {
+      if (Status.isPending(status)) {
+        progress.emit(KnifeEvent.of("retrieve_pending", Map.of(
+            "completed", completed, "failed", failed, "warning", warning, "remaining", remaining,
+            "remainingKnown", cmd.containsValue(Tag.NumberOfRemainingSuboperations))));
+      } else {
         finalStatus = explain(status);
         String[] uids = data == null ? null : data.getStrings(Tag.FailedSOPInstanceUIDList);
         if (uids != null) {

@@ -84,6 +84,7 @@ public final class UiServer implements AutoCloseable {
       cfg.routes.exception(KnifeException.class,
           (error, ctx) -> ctx.status(statusOf(error.code())).json(error.toError()));
       DiagnosisApi.register(cfg, reports);
+      QueryApi.register(cfg, nodes, settings, reports, tasks, scope, paths.data().resolve("retrieved"));
       files.register(cfg);
       taskApi.register(cfg);
       scps.register(cfg);

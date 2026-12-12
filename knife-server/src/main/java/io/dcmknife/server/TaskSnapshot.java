@@ -17,4 +17,4 @@ import java.util.Map;
 public record TaskSnapshot(
     String id, String kind, String title, String state, Instant startedAt, Instant finishedAt,
     int done, int total, int failed, List<Map<String, Object>> recent, List<Map<String, Object>> failures,
-    List<Object> associations, Object result, KnifeError error) {}
+    List<Object> associations, Object result, KnifeError error, RetrieveProgress.View transfer) {}

@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * C-MOVE / C-GET 请求，使用 Study Root 模型。
+ * C-MOVE / C-GET 请求，默认使用 Study Root 模型。
  *
  * @param level STUDY、SERIES 或 IMAGE
  * @param keys 检索键；QueryRetrieveLevel 由 {@code level} 决定

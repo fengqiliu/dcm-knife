@@ -31,6 +31,9 @@ final class TaskRegistry implements AutoCloseable {
     Object run(EventSink events, StopSignal stop);
   }
 
+  /** 失败时仍需向界面保留逐项结果和诊断。 */
+  record FailedResult(Object result, KnifeError error) {}
+
   private final Map<String, Task> tasks = new LinkedHashMap<>();
 
   TaskSnapshot start(String kind, String title, Work work) {
@@ -53,6 +56,22 @@ final class TaskRegistry implements AutoCloseable {
 
   TaskSnapshot get(String id) {
     return find(id).snapshot(true);
+  }
+
+  TaskSnapshot retry(String id, java.util.function.Function<RetrieveProgress.View, TaskSnapshot> submit) {
+    Task previous = find(id);
+    // 不持有任务表锁运行校验或启动新任务，串行化同一历史任务的重试。
+    synchronized (previous.retryLock) {
+      var view = previous.snapshot(true).transfer();
+      if (!previous.finished() || view == null || view.retryRows().isEmpty() || view.retryTaskId() != null) {
+        throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "任务未结束、已提交重试或没有待重试记录");
+      }
+      var next = submit.apply(view);
+      synchronized (previous) {
+        previous.transfer.retryTaskId = next.id();
+      }
+      return next;
+    }
   }
 
   List<TaskSnapshot> list() {
@@ -123,6 +142,8 @@ final class TaskRegistry implements AutoCloseable {
     final String lock;
     final Instant startedAt = Instant.now();
     final StopSignal stop = new StopSignal();
+    final Object retryLock = new Object();
+    final RetrieveProgress transfer;
     volatile Thread thread;
     private String state = "RUNNING";
     private Instant finishedAt;
@@ -141,13 +162,20 @@ final class TaskRegistry implements AutoCloseable {
       this.lock = lock;
       this.id = id;
       this.kind = kind;
+      transfer = kind.equals("get") || kind.equals("move") ? new RetrieveProgress() : null;
       this.title = title;
     }
 
     void run(Work work) {
       try {
         Object value = work.run(this, stop);
-        finish(stop.stopped() ? "STOPPED" : "SUCCEEDED", value, null);
+        if (value instanceof FailedResult failed) {
+          finish("FAILED", failed.result(), failed.error());
+        } else {
+          boolean stopped = stop.stopped() && (transfer == null || progressDone < total
+              || transfer.hasUnfinished());
+          finish(stopped ? "STOPPED" : "SUCCEEDED", value, null);
+        }
       } catch (KnifeException e) {
         finish("FAILED", null, e.toError());
       } catch (RuntimeException | Error e) {
@@ -160,6 +188,7 @@ final class TaskRegistry implements AutoCloseable {
       this.result = result;
       this.error = error;
       this.finishedAt = Instant.now();
+      if (transfer != null) transfer.finish();
     }
 
     synchronized boolean finished() {
@@ -168,12 +197,21 @@ final class TaskRegistry implements AutoCloseable {
 
     @Override
     public synchronized void emit(KnifeEvent e) {
+      if (finished()) return;
+      if (transfer != null) transfer.accept(e);
       Map<String, Object> data = e.data();
       switch (e.event()) {
         case "progress" -> {
           progressDone = Math.max(progressDone, intOf(data.get("done")));
           progressFailed = Math.max(progressFailed, intOf(data.get("failed")));
           total = Math.max(total, intOf(data.get("total")));
+        }
+        case "store_failed" -> {
+          if (failures.size() < FAILURES) failures.add(new LinkedHashMap<>(data));
+        }
+        case "file_stored" -> {
+          recent.addFirst(new LinkedHashMap<>(data));
+          if (recent.size() > RECENT) recent.removeLast();
         }
         case "association" -> {
           associations.addFirst(data.get("report"));
@@ -218,7 +256,8 @@ final class TaskRegistry implements AutoCloseable {
       return new TaskSnapshot(id, kind, title, state, startedAt, finishedAt,
           Math.max(counted, progressDone), total, Math.max(countedFailed, progressFailed),
           details ? List.copyOf(recent) : List.of(), details ? List.copyOf(failures) : List.of(),
-          details ? new ArrayList<>(associations) : List.of(), details ? result : null, error);
+          details ? new ArrayList<>(associations) : List.of(), details ? result : null, error,
+          details && transfer != null ? transfer.view(stop.stopped()) : null);
     }
 
     private static int intOf(Object value) {

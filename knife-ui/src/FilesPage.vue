@@ -1,11 +1,16 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { takeFile } from './inspectFile.js'
 import { query, request } from './api.js'
 import FilePicker from './FilePicker.vue'
 
 const NOT_EDITABLE = ['SQ', 'OB', 'OW', 'OF', 'OD', 'OL', 'OV', 'UN']
 const SOURCES = ['GB18030', 'GBK', 'ISO 2022 IR 58', 'ISO_IR 192', 'ISO_IR 100']
 const TARGETS = [{ value: 'ISO_IR 192', label: 'UTF-8（ISO_IR 192）' }, { value: 'GB18030', label: 'GB18030' }]
+
+const initialFile = takeFile()
+const initialDir = initialFile.slice(0, Math.max(initialFile.lastIndexOf('/'), initialFile.lastIndexOf('\\')))
+onMounted(() => { if (initialFile) open(initialFile) })
 
 const picker = ref(null)
 const selected = ref('')
@@ -192,7 +197,7 @@ function openWritten() {
       </div>
     </div>
     <div class="inspector">
-      <FilePicker ref="picker" :active="selected" @open="open" />
+      <FilePicker ref="picker" :initial-dir="initialDir" :active="selected" @open="open" />
 
       <section class="sheet tree" aria-label="tag 树">
         <div class="toolbar">
