@@ -73,7 +73,7 @@ onBeforeUnmount(() => {
         <label>AE Title<input v-model.trim="form.aet" maxlength="16" required></label>
         <label>监听端口<input v-model.number="form.port" type="number" min="0" max="65535" required></label>
         <label>{{ storage ? '接收目录' : '工作列表文件（JSON / CSV）' }}
-          <input v-model="form.path" required placeholder="本机绝对路径">
+          <input v-model="form.path" required placeholder="服务端绝对路径">
         </label>
       </fieldset>
       <small class="muted">{{ storage ? '同一路径下的重复实例会替换旧文件，请使用独立测试目录。' : '可用 dcmknife scp mwl --init-sample 生成示例。文件修改后，下次查询自动加载。' }}</small>

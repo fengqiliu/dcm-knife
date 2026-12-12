@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { query, request } from './api.js'
 import FilePicker from './FilePicker.vue'
 
@@ -101,6 +101,8 @@ async function open(path) {
   selected.value = path
   inspected.value = null
   inspectProblem.value = null
+  URL.revokeObjectURL(thumbUrl.value)
+  thumbUrl.value = ''
   thumbProblem.value = null
   written.value = null
   writeProblem.value = null
@@ -115,19 +117,21 @@ async function open(path) {
     if (seq !== openSeq) return
     inspected.value = result
     fixFrom.value = result.charset?.suggested || 'GB18030'
-    thumbUrl.value = query('/api/files/thumbnail', { path, t: Date.now() })
+    try {
+      const blob = await request(query('/api/files/thumbnail', { path }), 'GET', undefined, true)
+      if (seq === openSeq) thumbUrl.value = URL.createObjectURL(blob)
+    } catch (error) {
+      if (seq === openSeq) thumbProblem.value = error
+    }
   } catch (error) {
     if (seq === openSeq) inspectProblem.value = error
   }
 }
 
-async function explainThumbnail() {
-  try {
-    await request(thumbUrl.value)
-  } catch (error) {
-    thumbProblem.value = error
-  }
-}
+onBeforeUnmount(() => {
+  openSeq++
+  URL.revokeObjectURL(thumbUrl.value)
+})
 
 function target() {
   return inPlace.value ? { inPlace: true } : { outputDir: outputDir.value.trim() }
@@ -184,7 +188,7 @@ function openWritten() {
     <div class="heading">
       <div>
         <h1>文件检查</h1>
-        <p>浏览本机文件，查看和修改 tag，预览首帧，诊断并修复字符集。修改默认写到新目录。</p>
+        <p>浏览运行服务的机器上的文件，查看和修改 tag，预览首帧，诊断并修复字符集。修改默认写到新目录。</p>
       </div>
     </div>
     <div class="inspector">
@@ -269,7 +273,7 @@ function openWritten() {
       <aside class="sheet side" aria-label="预览与字符集">
         <div class="panel-heading"><h2>首帧预览</h2></div>
         <div class="panel-body preview">
-          <img v-if="inspected && !thumbProblem" :src="thumbUrl" alt="首帧缩略图" @error="explainThumbnail">
+          <img v-if="thumbUrl && !thumbProblem" :src="thumbUrl" alt="首帧缩略图">
           <p v-if="thumbProblem" class="feedback failure">{{ thumbProblem.message }}<small v-if="thumbProblem.hint">{{ thumbProblem.hint }}</small></p>
           <p v-if="!inspected" class="muted">选择文件后显示</p>
         </div>

@@ -25,7 +25,7 @@ public final class FileWriteSupport {
     if (dir != null) {
       Files.createDirectories(dir);
     }
-    Path part = absolute.resolveSibling(absolute.getFileName() + ".part");
+    Path part = Files.createTempFile(dir, ".dcmknife-", ".part");
     try {
       try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(part))) {
         writer.accept(out);

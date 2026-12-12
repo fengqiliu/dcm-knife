@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { query, request } from './api.js'
+import { query, request, upload } from './api.js'
 
 /**
  * 浏览后端机器的文件。单选模式下点击文件触发 open；多选模式下用复选框选择文件或目录，v-model 为绝对路径数组。
@@ -12,6 +12,62 @@ const props = defineProps({
 })
 const emit = defineEmits(['open', 'update:modelValue'])
 
+const input = ref(null)
+const busy = ref(false)
+const progress = ref('')
+const checked = ref([])
+const downloads = computed(() => props.multiple ? props.modelValue : checked.value)
+
+async function receive() {
+  const files = Array.from(input.value.files)
+  input.value.value = ''
+  if (!files.length) return
+  const dir = listing.value.path
+  let count = 0
+  busy.value = true
+  problem.value = ''
+  try {
+    for (const file of files) {
+      progress.value = file.name + ' · 上传中'
+      await upload(dir, file, percent => {
+        progress.value = (count + 1) + '/' + files.length + ' · ' + percent + '% · ' + file.name
+      })
+      count++
+    }
+  } catch (error) {
+    problem.value = files[count].name + ' · ' + error.message + '，已停止后续上传'
+  } finally {
+    busy.value = false
+    progress.value = '已上传 ' + count + ' / ' + files.length + ' 个文件'
+    if (listing.value.path === dir) {
+      const previous = problem.value
+      await browse(dir)
+      if (previous) problem.value = previous
+    }
+  }
+}
+
+async function download() {
+  busy.value = true
+  problem.value = ''
+  progress.value = '正在准备下载…'
+  const paths = [...downloads.value]
+  try {
+    const blob = await request('/api/files/download', 'POST', { paths }, true)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = paths.length === 1 ? paths[0].split(/[\\/]/).pop() : 'files.zip'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (error) {
+    problem.value = error.message
+  } finally {
+    busy.value = false
+    progress.value = ''
+  }
+}
+
 const roots = ref([])
 const listing = ref(null)
 const pathInput = ref('')
@@ -22,6 +78,7 @@ async function browse(path) {
   problem.value = ''
   try {
     listing.value = await request(query('/api/files', { path }))
+    checked.value = []
     pathInput.value = listing.value.path
   } catch (error) {
     problem.value = error.message
@@ -61,17 +118,23 @@ onMounted(async () => {
         <input v-model="pathInput" aria-label="当前路径" class="mono" placeholder="输入绝对路径后回车">
       </form>
       <div class="picker-actions">
+        <input ref="input" type="file" multiple hidden @change="receive">
+        <button type="button" :disabled="busy || !listing" @click="input.click()">上传 DICOM</button>
+        <button type="button" :disabled="busy || !downloads.length" @click="download">下载已选（{{ downloads.length }}）</button>
         <button type="button" :disabled="!listing?.parent" @click="browse(listing.parent)">↑ 上一级</button>
         <button v-if="multiple && listing" type="button" :disabled="chosen.has(listing.path)"
           @click="toggle(listing.path)">选中当前目录</button>
       </div>
     </div>
+    <p v-if="progress" role="status" class="feedback">{{ progress }}</p>
     <p v-if="problem" class="feedback failure" role="alert">{{ problem }}</p>
     <p v-if="listing?.truncated" class="feedback">只显示前 2000 项，请输入更具体的路径。</p>
     <ul v-if="listing" class="entries">
-      <li v-for="entry in listing.entries" :key="entry.path" :class="{ pickable: multiple }">
+      <li v-for="entry in listing.entries" :key="entry.path" class="pickable">
         <input v-if="multiple" type="checkbox" :checked="chosen.has(entry.path)" :aria-label="'选择 ' + entry.name"
           @change="toggle(entry.path)">
+        <input v-else-if="!entry.directory" v-model="checked" type="checkbox" :value="entry.path"
+          :aria-label="'下载选择 ' + entry.name">
         <button type="button" :class="{ active: entry.path === active || chosen.has(entry.path) }" @click="click(entry)">
           <span aria-hidden="true">{{ entry.directory ? '▸' : '·' }}</span>{{ entry.name }}
         </button>

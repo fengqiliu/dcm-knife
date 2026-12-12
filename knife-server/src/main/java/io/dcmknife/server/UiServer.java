@@ -20,13 +20,12 @@ import io.dcmknife.core.result.KnifeException;
 import io.dcmknife.core.scu.EchoService;
 import io.javalin.Javalin;
 import io.javalin.http.Context;
-import io.javalin.http.ForbiddenResponse;
 import io.javalin.json.JavalinJackson;
 import java.io.IOException;
 import java.net.BindException;
 import java.nio.file.Path;
 
-/** 便携工具的本地 HTTP 入口。文件和网络操作由 core 执行。 */
+/** 便携工具的 HTTP 入口。文件和网络操作由 core 执行。 */
 public final class UiServer implements AutoCloseable {
   private static final String LOOPBACK = "127.0.0.1";
   private static final String NODES = "/api/nodes";
@@ -40,14 +39,21 @@ public final class UiServer implements AutoCloseable {
   private final Javalin app;
   private final TaskRegistry tasks = new TaskRegistry();
   private final ScpApi scps;
+  private final UiAccess access;
 
   public static UiServer start(AppPaths paths, int port) {
+    return start(paths, port, LOOPBACK, null, null);
+  }
+
+  public static UiServer start(AppPaths paths, int port, String listen, String token, Path root) {
+    var access = new UiAccess(listen, token);
+    var scope = new FileScope(paths, access.remote(), root);
     if (port < 0 || port > 65535) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "界面端口须在 0–65535 范围内");
     }
     try {
-      var server = new UiServer(paths);
-      server.app.start(LOOPBACK, port);
+      var server = new UiServer(paths, access, scope);
+      server.app.start(listen, port);
       return server;
     } catch (RuntimeException e) {
       for (Throwable cause = e; cause != null; cause = cause.getCause()) {
@@ -59,21 +65,25 @@ public final class UiServer implements AutoCloseable {
     }
   }
 
-  private UiServer(AppPaths paths) {
+  private UiServer(AppPaths paths, UiAccess access, FileScope scope) {
+    this.access = access;
     var nodes = new NodeStore(paths);
     var settings = new SettingsStore(paths);
     var reports = new DiagnosisStore(paths);
-    scps = new ScpApi(paths, reports);
-    var files = new FileApi(paths);
-    var taskApi = new TaskApi(paths, tasks);
+    scps = new ScpApi(paths, reports, scope);
+    var files = new FileApi(scope);
+    var taskApi = new TaskApi(paths, tasks, scope);
     app = Javalin.create(cfg -> {
       cfg.startup.showJavalinBanner = false;
       cfg.http.maxRequestSize = 1_048_576L;
       cfg.jsonMapper(new JavalinJackson(JSON, false));
       cfg.staticFiles.add("/web");
       cfg.routes.before("/api/*", this::checkApiRequest);
+      access.register(cfg);
+      new TransferApi(scope).register(cfg);
       cfg.routes.exception(KnifeException.class,
           (error, ctx) -> ctx.status(statusOf(error.code())).json(error.toError()));
+      DiagnosisApi.register(cfg, reports);
       files.register(cfg);
       taskApi.register(cfg);
       scps.register(cfg);
@@ -92,15 +102,7 @@ public final class UiServer implements AutoCloseable {
   }
 
   private void checkApiRequest(Context ctx) {
-    String authority = LOOPBACK + ":" + app.port();
-    String origin = ctx.header("Origin");
-    if (!authority.equals(ctx.header("Host")) || origin != null && !origin.equals("http://" + authority)) {
-      throw new ForbiddenResponse("请从 dcmknife 启动时显示的本机地址访问");
-    }
-    if (!"GET".equals(ctx.method().name()) && !"1".equals(ctx.header("X-Dcmknife-Request"))) {
-      throw new ForbiddenResponse("缺少本地界面请求标记");
-    }
-    ctx.header("Cache-Control", "no-store");
+    access.check(ctx, app.port());
   }
 
   static int statusOf(ErrorCode code) {

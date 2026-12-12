@@ -2,7 +2,6 @@ package io.dcmknife.server;
 
 import io.dcmknife.core.charset.CharsetCandidates;
 import io.dcmknife.core.charset.CharsetFixer;
-import io.dcmknife.core.config.AppPaths;
 import io.dcmknife.core.dicom.BatchRewriter;
 import io.dcmknife.core.dicom.TagPath;
 import io.dcmknife.core.dump.DumpOptions;
@@ -10,7 +9,6 @@ import io.dcmknife.core.dump.DumpService;
 import io.dcmknife.core.edit.EditRequest;
 import io.dcmknife.core.edit.EditService;
 import io.dcmknife.core.event.EventSink;
-import io.dcmknife.core.files.FileBrowser;
 import io.dcmknife.core.image.ThumbnailService;
 import io.dcmknife.core.result.BatchSummary;
 import io.dcmknife.core.result.ErrorCode;
@@ -31,13 +29,13 @@ import java.util.concurrent.atomic.AtomicReference;
 final class FileApi {
   private static final String FILES = "/api/files";
 
-  private final FileBrowser browser;
+  private final FileScope scope;
   private final DumpService dump = new DumpService();
   private final ThumbnailService thumbnails = new ThumbnailService();
   private final EditService edits = new EditService();
 
-  FileApi(AppPaths paths) {
-    this.browser = new FileBrowser(paths);
+  FileApi(FileScope scope) {
+    this.scope = scope;
   }
 
   /** 修改结果；{@code backup} 是被替换文件的备份（原地修改，或输出位置已有同名文件时），否则为 null。 */
@@ -48,8 +46,8 @@ final class FileApi {
   record CharsetFixBody(String path, String from, String to, String outputDir, boolean inPlace) {}
 
   void register(JavalinConfig cfg) {
-    cfg.routes.get(FILES + "/roots", ctx -> ctx.json(browser.roots()));
-    cfg.routes.get(FILES, ctx -> ctx.json(browser.list(ctx.queryParam("path"))));
+    cfg.routes.get(FILES + "/roots", ctx -> ctx.json(scope.roots()));
+    cfg.routes.get(FILES, ctx -> ctx.json(scope.list(ctx.queryParam("path"))));
     cfg.routes.get(FILES + "/inspect", ctx -> ctx.json(dump.dump(file(ctx.queryParam("path")), new DumpOptions(0, true))));
     cfg.routes.get(FILES + "/thumbnail", ctx -> {
       String size = ctx.queryParam("size");
@@ -109,8 +107,8 @@ final class FileApi {
     ctx.json(new RewriteResult(input.toString(), output.get(), backup.get()));
   }
 
-  private static Path file(String path) {
-    Path p = absolute(path);
+  private Path file(String path) {
+    Path p = scope.path(path);
     if (!Files.exists(p)) {
       throw new KnifeException(ErrorCode.FILE_NOT_FOUND, path);
     }
@@ -120,14 +118,14 @@ final class FileApi {
     return p;
   }
 
-  private static Path outputDir(String outputDir, boolean inPlace) {
+  private Path outputDir(String outputDir, boolean inPlace) {
     if (inPlace) {
       return null;
     }
     if (outputDir == null || outputDir.isBlank()) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请填写输出目录，或选择原地修改（会保留 .bak 备份）");
     }
-    return absolute(outputDir);
+    return scope.tree(outputDir);
   }
 
   static Path absolute(String path) {
