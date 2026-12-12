@@ -2,10 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import NodesPage from './NodesPage.vue'
 import FilesPage from './FilesPage.vue'
+import SendPage from './SendPage.vue'
+import BatchPage from './BatchPage.vue'
 
 const pages = [
   { hash: '#/nodes', title: '节点管理', component: NodesPage },
   { hash: '#/files', title: '文件检查', component: FilesPage },
+  { hash: '#/send', title: '发送', component: SendPage },
+  { hash: '#/batch', title: '批处理', component: BatchPage },
 ]
 const hash = ref(location.hash)
 const current = computed(() => pages.find(page => page.hash === hash.value) || pages[0])

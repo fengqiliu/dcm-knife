@@ -1,15 +1,13 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { query, request } from './api.js'
+import FilePicker from './FilePicker.vue'
 
 const NOT_EDITABLE = ['SQ', 'OB', 'OW', 'OF', 'OD', 'OL', 'OV', 'UN']
 const SOURCES = ['GB18030', 'GBK', 'ISO 2022 IR 58', 'ISO_IR 192', 'ISO_IR 100']
 const TARGETS = [{ value: 'ISO_IR 192', label: 'UTF-8（ISO_IR 192）' }, { value: 'GB18030', label: 'GB18030' }]
 
-const roots = ref([])
-const listing = ref(null)
-const pathInput = ref('')
-const browseProblem = ref('')
+const picker = ref(null)
 const selected = ref('')
 const inspected = ref(null)
 const inspectProblem = ref(null)
@@ -98,16 +96,6 @@ function unstage(path) {
   pending.value = pending.value.filter(change => change.path !== path)
 }
 
-async function browse(path) {
-  browseProblem.value = ''
-  try {
-    listing.value = await request(query('/api/files', { path }))
-    pathInput.value = listing.value.path
-  } catch (error) {
-    browseProblem.value = error.message
-  }
-}
-
 async function open(path) {
   const seq = ++openSeq
   selected.value = path
@@ -187,17 +175,8 @@ function fixCharset() {
 function openWritten() {
   const output = written.value.output
   open(output)
-  browse(output.slice(0, output.lastIndexOf(separator.value)) || output)
+  picker.value?.browse(output.slice(0, output.lastIndexOf(separator.value)) || output)
 }
-
-onMounted(async () => {
-  try {
-    roots.value = await request('/api/files/roots')
-    if (roots.value.length) await browse(roots.value[0].path)
-  } catch (error) {
-    browseProblem.value = error.message
-  }
-})
 </script>
 
 <template>
@@ -209,28 +188,7 @@ onMounted(async () => {
       </div>
     </div>
     <div class="inspector">
-      <section class="sheet browser" aria-label="文件浏览">
-        <div class="toolbar column">
-          <select aria-label="起始位置" @change="browse($event.target.value)">
-            <option v-for="root in roots" :key="root.path" :value="root.path">{{ root.label }}</option>
-          </select>
-          <form class="path-row" @submit.prevent="browse(pathInput)">
-            <input v-model="pathInput" aria-label="当前路径" class="mono" placeholder="输入绝对路径后回车">
-          </form>
-          <button type="button" :disabled="!listing?.parent" @click="browse(listing.parent)">↑ 上一级</button>
-        </div>
-        <p v-if="browseProblem" class="feedback failure" role="alert">{{ browseProblem }}</p>
-        <p v-if="listing?.truncated" class="feedback">只显示前 2000 项，请输入更具体的路径。</p>
-        <ul v-if="listing" class="entries">
-          <li v-for="entry in listing.entries" :key="entry.path">
-            <button type="button" :class="{ active: entry.path === selected }"
-              @click="entry.directory ? browse(entry.path) : open(entry.path)">
-              <span aria-hidden="true">{{ entry.directory ? '▸' : '·' }}</span>{{ entry.name }}
-            </button>
-          </li>
-          <li v-if="!listing.entries.length" class="muted">空目录</li>
-        </ul>
-      </section>
+      <FilePicker ref="picker" :active="selected" @open="open" />
 
       <section class="sheet tree" aria-label="tag 树">
         <div class="toolbar">

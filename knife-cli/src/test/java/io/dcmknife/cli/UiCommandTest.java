@@ -59,7 +59,7 @@ class UiCommandTest {
         assertThat(page.body()).contains("节点管理", "/assets/");
         var script = java.util.regex.Pattern.compile("/assets/[^\"]+\\.js").matcher(page.body());
         assertThat(script.find()).isTrue();
-        assertThat(send(http, url, "GET", script.group(), null).body()).contains("文件检查", "/api/files/inspect");
+        assertThat(send(http, url, "GET", script.group(), null).body()).contains("文件检查", "/api/files/inspect", "发送", "批处理", "/api/tasks/store");
         assertThat(json(send(http, url, "GET", "/api/nodes", null)).size()).isZero();
 
         String node = """
