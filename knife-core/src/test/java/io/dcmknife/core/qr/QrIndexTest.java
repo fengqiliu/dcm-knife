@@ -163,6 +163,26 @@ class QrIndexTest {
   }
 
   @Test
+  void cancelCommitsPartialBatchWithoutPruningUnvisitedFiles() throws Exception {
+    Path original = TestDicom.ct().write(root.resolve("old.dcm"));
+    index.sync(root, p -> {}, () -> false);
+    Files.delete(original);
+    for (int i = 0; i < 4; i++) {
+      TestDicom.ct().write(root.resolve("test-" + i + ".dcm"));
+    }
+    var checks = new AtomicInteger();
+    var partial = index.sync(root, p -> {}, () -> checks.incrementAndGet() > 2);
+    assertThat(partial.done()).isFalse();
+    assertThat(partial.indexed()).isEqualTo(2);
+    assertThat(index.count(root)).isEqualTo(3);
+    var resumed = index.sync(root, p -> {}, () -> false);
+    assertThat(resumed.unchanged()).isEqualTo(2);
+    assertThat(resumed.indexed()).isEqualTo(2);
+    assertThat(resumed.removed()).isOne();
+    assertThat(index.count(root)).isEqualTo(4);
+  }
+
+  @Test
   void cancelStopsBetweenBatches() {
     for (int i = 0; i < 1_200; i++) {
       TestDicom.ct().write(root.resolve("s/" + i + ".dcm"));
