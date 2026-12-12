@@ -278,9 +278,30 @@ public final class ScpCommand implements Callable<Integer> {
       try (QrIndex index = QrIndex.open(ctx.paths().indexDb())) {
         if (reindexOnly) {
           EventSink events = ctx.format() == Format.TEXT ? EventSink.NOOP : ctx.events();
-          IndexProgress p = index.sync(target, q -> events.emit(KnifeEvent.of("index_progress", QrScp.progress(q))),
-              () -> false);
-          return CommandResult.success(NAME, p);
+          // Ctrl+C：在下一个批次结束时停止，已提交的批次保留，照常输出 done=false 的结果
+          var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+          var finished = new java.util.concurrent.CountDownLatch(1);
+          Thread hook = new Thread(() -> {
+            cancelled.set(true);
+            try {
+              finished.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          }, "dcmknife-reindex-stop");
+          Runtime.getRuntime().addShutdownHook(hook);
+          try {
+            IndexProgress p = index.sync(target,
+                q -> events.emit(KnifeEvent.of("index_progress", QrScp.progress(q))), cancelled::get);
+            return CommandResult.success(NAME, p);
+          } finally {
+            finished.countDown();
+            try {
+              Runtime.getRuntime().removeShutdownHook(hook);
+            } catch (IllegalStateException e) {
+              // JVM 正在退出，钩子已在运行
+            }
+          }
         }
         Settings settings = new SettingsStore(ctx.paths()).load();
         var opts = new QrScpOptions(aet == null ? settings.localAet() : aet, bind,

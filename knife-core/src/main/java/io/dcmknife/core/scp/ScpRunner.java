@@ -18,6 +18,8 @@ public final class ScpRunner {
   private static final long POLL_MS = 100;
 
   private volatile String stopReason;
+  /** 正在 start() 中的服务端，停止时通知它中止启动。 */
+  private volatile Startable starting;
   private final CountDownLatch done = new CountDownLatch(1);
 
   /** 包装事件接收方：{@code file_stored} 和 {@code association} 事件会更新退出条件的计数。 */
@@ -38,8 +40,22 @@ public final class ScpRunner {
     List<Startable> started = new ArrayList<>();
     try {
       for (Startable scp : scps) {
-        scp.start();
+        if (stopReason != null) {
+          break;
+        }
+        starting = scp;
+        if (stopReason != null) {
+          scp.cancelStart();
+        }
+        try {
+          scp.start();
+        } finally {
+          starting = null;
+        }
         started.add(scp);
+      }
+      if (started.isEmpty()) {
+        started.addAll(scps); // 在启动前就被停止：汇总仍按未监听的服务端输出
       }
       String reason;
       while (true) {
@@ -77,6 +93,10 @@ public final class ScpRunner {
   /** 要求停止（例如 Ctrl+C），并等待运行结束，最多等 {@code timeoutMs} 毫秒。 */
   public void stop(String reason, long timeoutMs) {
     stopReason = reason;
+    Startable s = starting;
+    if (s != null) {
+      s.cancelStart();
+    }
     try {
       done.await(timeoutMs, TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {

@@ -90,6 +90,11 @@ public final class QrScp extends ScpBase {
   }
 
   @Override
+  public void cancelStart() {
+    stopping = true;
+  }
+
+  @Override
   public void stop() {
     stopping = true;
     synchronized (lifecycle) {

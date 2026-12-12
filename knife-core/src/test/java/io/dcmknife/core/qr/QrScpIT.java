@@ -126,6 +126,36 @@ class QrScpIT {
     assertThat(events).extracting(KnifeEvent::event).doesNotContain("scp_started");
   }
 
+  /** Ctrl+C 发生在首次索引期间：在下一个批次结束时停止，不再监听，并照常返回 INTERRUPTED 汇总。 */
+  @Test
+  void runnerStopDuringIndexingReturnsInterruptedSummary() throws Exception {
+    for (int i = 0; i < 3 * QrIndex.BATCH; i++) {
+      TestDicom.ct().write(dir.resolve("bulk/" + i + ".dcm"));
+    }
+    var firstBatch = new java.util.concurrent.CountDownLatch(1);
+    scp = new QrScp(new QrScpOptions("QRSCP", "127.0.0.1", 0, dir, Set.of()), index,
+        new MoveDestinations(new NodeStore(paths)), e -> {
+          events.add(e);
+          if (e.event().equals("index_progress")) {
+            firstBatch.countDown();
+          }
+        }, null);
+    var runner = new io.dcmknife.core.scp.ScpRunner();
+    var result = java.util.concurrent.CompletableFuture.supplyAsync(() -> runner.runUntil(List.of(scp),
+        new io.dcmknife.core.scp.ScpExitCondition(null, null, null, java.time.Duration.ofMinutes(5)), events::add,
+        new ArrayList<>()));
+    assertThat(firstBatch.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+    long t0 = System.nanoTime();
+    runner.stop(io.dcmknife.core.scp.ScpExitCondition.INTERRUPTED, 10_000);
+    var summary = result.get(5, java.util.concurrent.TimeUnit.SECONDS);
+
+    assertThat(java.time.Duration.ofNanos(System.nanoTime() - t0)).isLessThan(java.time.Duration.ofSeconds(5));
+    assertThat(summary.exitReason()).isEqualTo(io.dcmknife.core.scp.ScpExitCondition.INTERRUPTED);
+    assertThat(summary.port()).isZero();
+    assertThat(events).extracting(KnifeEvent::event).doesNotContain("scp_started");
+  }
+
   @Test
   void findAllLevelsStudyRootAndPatientRoot() {
     start();
