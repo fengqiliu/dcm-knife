@@ -1,0 +1,173 @@
+package io.dcmknife.server;
+
+import io.dcmknife.core.anon.AnonOptions;
+import io.dcmknife.core.anon.AnonService;
+import io.dcmknife.core.charset.CharsetCandidates;
+import io.dcmknife.core.charset.CharsetFixer;
+import io.dcmknife.core.config.AppPaths;
+import io.dcmknife.core.config.Node;
+import io.dcmknife.core.config.NodeStore;
+import io.dcmknife.core.config.ProductionGuard;
+import io.dcmknife.core.config.SettingsStore;
+import io.dcmknife.core.diag.DiagnosisStore;
+import io.dcmknife.core.dicom.BatchRewriter;
+import io.dcmknife.core.dicom.TagPath;
+import io.dcmknife.core.edit.EditRequest;
+import io.dcmknife.core.edit.EditService;
+import io.dcmknife.core.net.ScuConnector;
+import io.dcmknife.core.net.Timeouts;
+import io.dcmknife.core.result.ErrorCode;
+import io.dcmknife.core.result.KnifeException;
+import io.dcmknife.core.scu.JobStore;
+import io.dcmknife.core.scu.StoreRequest;
+import io.dcmknife.core.scu.StoreService;
+import io.javalin.config.JavalinConfig;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 后台任务接口：发送、批量修改、脱敏、字符集修复。参数在启动前同步校验，出错时不创建任务。 */
+final class TaskApi {
+  private static final String TASKS = "/api/tasks";
+  static final int MAX_PARALLEL = 8;
+
+  private final AppPaths paths;
+  private final TaskRegistry tasks;
+  private final NodeStore nodes;
+  private final SettingsStore settings;
+  private final DiagnosisStore reports;
+
+  TaskApi(AppPaths paths, TaskRegistry tasks) {
+    this.paths = paths;
+    this.tasks = tasks;
+    this.nodes = new NodeStore(paths);
+    this.settings = new SettingsStore(paths);
+    this.reports = new DiagnosisStore(paths);
+  }
+
+  record StoreBody(String node, List<String> inputs, Integer parallel, String confirmProduction, String resumeJobId) {}
+
+  record EditBody(List<String> inputs, Map<String, String> sets, List<String> deletes, String outputDir,
+      boolean inPlace) {}
+
+  record AnonBody(List<String> inputs, String outputDir, boolean keepUids, String patientNamePattern,
+      String patientIdPattern, boolean keepPrivate) {}
+
+  record CharsetFixBody(List<String> inputs, String from, String to, String outputDir, boolean inPlace) {}
+
+  void register(JavalinConfig cfg) {
+    cfg.routes.get(TASKS, ctx -> ctx.json(tasks.list()));
+    cfg.routes.get(TASKS + "/{id}", ctx -> ctx.json(tasks.get(ctx.pathParam("id"))));
+    cfg.routes.post(TASKS + "/{id}/stop", ctx -> ctx.json(tasks.stop(ctx.pathParam("id"))));
+    cfg.routes.post(TASKS + "/store", ctx -> ctx.status(202).json(store(UiServer.body(ctx, StoreBody.class))));
+    cfg.routes.post(TASKS + "/edit", ctx -> ctx.status(202).json(edit(UiServer.body(ctx, EditBody.class))));
+    cfg.routes.post(TASKS + "/anon", ctx -> ctx.status(202).json(anon(UiServer.body(ctx, AnonBody.class))));
+    cfg.routes.post(TASKS + "/charset-fix",
+        ctx -> ctx.status(202).json(charsetFix(UiServer.body(ctx, CharsetFixBody.class))));
+  }
+
+  private TaskSnapshot store(StoreBody body) {
+    String name = required(body.node(), "目标节点");
+    Node node = nodes.find(name).orElseThrow(() -> new KnifeException(ErrorCode.NODE_NOT_FOUND, name));
+    ProductionGuard.check(node, body.confirmProduction());
+    int parallel = body.parallel() == null ? 1 : body.parallel();
+    if (parallel < 1 || parallel > MAX_PARALLEL) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "并发数须在 1–" + MAX_PARALLEL + " 之间");
+    }
+    List<Path> inputs;
+    String title;
+    if (body.resumeJobId() != null && !body.resumeJobId().isBlank()) {
+      try (var jobs = new JobStore(paths)) {
+        jobs.load(body.resumeJobId());
+      }
+      inputs = List.of();
+      title = "继续发送任务 " + body.resumeJobId() + " → " + node.name();
+    } else {
+      inputs = existing(body.inputs());
+      title = "发送 " + inputs.size() + " 个路径 → " + node.name();
+    }
+    var request = new StoreRequest(node, inputs, parallel, body.resumeJobId(), body.confirmProduction());
+    String localAet = settings.load().localAet();
+    return tasks.start("store", title, (events, stop) -> new StoreService(paths,
+        () -> new ScuConnector(localAet, Timeouts.defaults(), false, reports)).run(request, events, stop));
+  }
+
+  private TaskSnapshot edit(EditBody body) {
+    List<Path> inputs = existing(body.inputs());
+    Map<TagPath, String> sets = new LinkedHashMap<>();
+    if (body.sets() != null) {
+      body.sets().forEach((k, v) -> sets.put(TagPath.parse(k), v));
+    }
+    List<TagPath> deletes = new ArrayList<>();
+    if (body.deletes() != null) {
+      body.deletes().forEach(d -> deletes.add(TagPath.parse(d)));
+    }
+    if (sets.isEmpty() && deletes.isEmpty()) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请至少设置或删除一个 tag");
+    }
+    Path outputDir = outputDir(body.outputDir(), body.inPlace());
+    BatchRewriter.validate(new BatchRewriter.Target(inputs, outputDir, body.inPlace()));
+    var request = new EditRequest(inputs, sets, deletes, outputDir, body.inPlace());
+    return tasks.start("edit", "批量修改 " + inputs.size() + " 个路径",
+        (events, stop) -> new EditService().run(request, events, stop));
+  }
+
+  private TaskSnapshot anon(AnonBody body) {
+    List<Path> inputs = existing(body.inputs());
+    Path outputDir = FileApi.absolute(required(body.outputDir(), "输出目录"));
+    var options = new AnonOptions(outputDir, body.keepUids(), blankToNull(body.patientNamePattern()),
+        blankToNull(body.patientIdPattern()), body.keepPrivate(), null);
+    BatchRewriter.validate(new BatchRewriter.Target(inputs, outputDir, false));
+    return tasks.start("anon", "脱敏 " + inputs.size() + " 个路径",
+        (events, stop) -> new AnonService(paths).run(inputs, options, events, stop));
+  }
+
+  private TaskSnapshot charsetFix(CharsetFixBody body) {
+    List<Path> inputs = existing(body.inputs());
+    String source = CharsetCandidates.normalize(required(body.from(), "源编码"));
+    String target = CharsetCandidates.normalize(required(body.to(), "目标编码"));
+    CharsetFixer.checkCodes(source, target);
+    var rewriteTarget = new BatchRewriter.Target(inputs, outputDir(body.outputDir(), body.inPlace()),
+        body.inPlace());
+    BatchRewriter.validate(rewriteTarget);
+    return tasks.start("charset-fix", "字符集修复 " + inputs.size() + " 个路径",
+        (events, stop) -> BatchRewriter.run(rewriteTarget, ds -> CharsetFixer.fix(ds, source, target),
+            (dir, rel, result) -> dir.resolve(rel), events, stop));
+  }
+
+  private static List<Path> existing(List<String> inputs) {
+    if (inputs == null || inputs.isEmpty()) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请至少选择一个文件或目录");
+    }
+    List<Path> paths = new ArrayList<>(inputs.size());
+    for (String input : inputs) {
+      Path p = FileApi.absolute(input);
+      if (!Files.exists(p)) {
+        throw new KnifeException(ErrorCode.FILE_NOT_FOUND, input);
+      }
+      paths.add(p);
+    }
+    return paths;
+  }
+
+  private static Path outputDir(String outputDir, boolean inPlace) {
+    if (inPlace) {
+      return null;
+    }
+    return FileApi.absolute(required(outputDir, "输出目录，或选择原地修改（会保留 .bak 备份）"));
+  }
+
+  private static String required(String value, String name) {
+    if (value == null || value.isBlank()) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请指定" + name);
+    }
+    return value;
+  }
+
+  private static String blankToNull(String value) {
+    return value == null || value.isBlank() ? null : value;
+  }
+}

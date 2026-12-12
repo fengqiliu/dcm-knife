@@ -5,6 +5,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import io.dcmknife.core.config.AppPaths;
 import io.dcmknife.core.config.Node;
@@ -22,6 +24,7 @@ import io.javalin.http.ForbiddenResponse;
 import io.javalin.json.JavalinJackson;
 import java.io.IOException;
 import java.net.BindException;
+import java.nio.file.Path;
 
 /** 便携工具的本地 HTTP 入口。文件和网络操作由 core 执行。 */
 public final class UiServer implements AutoCloseable {
@@ -29,11 +32,13 @@ public final class UiServer implements AutoCloseable {
   private static final String NODES = "/api/nodes";
   private static final ObjectMapper JSON = new ObjectMapper()
       .registerModule(new JavaTimeModule())
+      .registerModule(new SimpleModule().addSerializer(Path.class, new ToStringSerializer(Path.class)))
       .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
       .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
       .setSerializationInclusion(JsonInclude.Include.NON_NULL);
 
   private final Javalin app;
+  private final TaskRegistry tasks = new TaskRegistry();
 
   public static UiServer start(AppPaths paths, int port) {
     if (port < 0 || port > 65535) {
@@ -58,15 +63,17 @@ public final class UiServer implements AutoCloseable {
     var settings = new SettingsStore(paths);
     var reports = new DiagnosisStore(paths);
     var files = new FileApi(paths);
+    var taskApi = new TaskApi(paths, tasks);
     app = Javalin.create(cfg -> {
       cfg.startup.showJavalinBanner = false;
-      cfg.http.maxRequestSize = 16_384L;
+      cfg.http.maxRequestSize = 1_048_576L;
       cfg.jsonMapper(new JavalinJackson(JSON, false));
       cfg.staticFiles.add("/web");
       cfg.routes.before("/api/*", this::checkApiRequest);
       cfg.routes.exception(KnifeException.class,
           (error, ctx) -> ctx.status(statusOf(error.code())).json(error.toError()));
       files.register(cfg);
+      taskApi.register(cfg);
       cfg.routes.get(NODES, ctx -> ctx.json(nodes.list()));
       cfg.routes.post(NODES, ctx -> ctx.status(201).json(nodes.add(body(ctx, Node.class), false)));
       cfg.routes.put(NODES, ctx -> ctx.json(nodes.update(body(ctx, Node.class))));
@@ -95,7 +102,8 @@ public final class UiServer implements AutoCloseable {
 
   static int statusOf(ErrorCode code) {
     return switch (code) {
-      case NODE_NOT_FOUND, FILE_NOT_FOUND -> 404;
+      case NODE_NOT_FOUND, FILE_NOT_FOUND, TASK_NOT_FOUND, JOB_NOT_FOUND -> 404;
+      case CONFIRMATION_REQUIRED, PRODUCTION_CONFIRMATION_MISMATCH -> 409;
       case NODE_EXISTS -> 409;
       case INVALID_ARGUMENT -> 400;
       case NOT_DICOM, NO_PIXEL_DATA, PREVIEW_UNSUPPORTED, SKIPPED_DICOMDIR -> 422;
@@ -127,6 +135,7 @@ public final class UiServer implements AutoCloseable {
 
   @Override
   public void close() {
+    tasks.close();
     app.stop();
   }
 }

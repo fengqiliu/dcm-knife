@@ -130,7 +130,7 @@ final class FileApi {
     return absolute(outputDir);
   }
 
-  private static Path absolute(String path) {
+  static Path absolute(String path) {
     if (path == null || path.isBlank()) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请使用绝对路径");
     }

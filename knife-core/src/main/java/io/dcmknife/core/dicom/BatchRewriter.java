@@ -77,7 +77,7 @@ public final class BatchRewriter {
   /** {@code stop} 被触发后不再处理后续文件，也不为它们记录结果；结束时照常发送最后一次 progress。 */
   public static BatchSummary run(Target target, Transform transform, OutputNamer namer,
       EventSink events, StopSignal stop) {
-    checkOutputOutsideInputs(target);
+    validate(target);
     long total;
     try (Stream<Path> files = DicomFiles.walk(target.inputs())) {
       total = files.count();
@@ -187,7 +187,8 @@ public final class BatchRewriter {
         data("done", collector.done(), "total", (int) total, "failed", collector.failedCount())));
   }
 
-  private static void checkOutputOutsideInputs(Target target) {
+  /** 检查输出目录不在输入目录之内、也不会覆盖输入文件；不合法时报 {@code INVALID_ARGUMENT}。 */
+  public static void validate(Target target) {
     if (target.outputDir() == null) {
       return;
     }
