@@ -9,7 +9,8 @@
         "event": { "const": "file_done" },
         "ts": { "type": "string" },
         "path": { "type": "string", "minLength": 1 },
-        "output": { "type": "string", "minLength": 1 }
+        "output": { "type": "string", "minLength": 1 },
+        "backup": { "type": "string", "minLength": 1 }
       },
       "required": ["path", "output"],
       "additionalProperties": false

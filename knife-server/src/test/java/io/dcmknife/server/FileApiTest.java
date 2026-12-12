@@ -131,6 +131,21 @@ class FileApiTest {
   }
 
   @Test
+  void editIntoFolderWithSameNameKeepsExistingFile() throws Exception {
+    Path file = TestDicom.ct().patient("A", "P1").write(data.resolve("series1/IM00001"));
+    Path other = TestDicom.ct().patient("B", "P9").write(data.resolve("series2/IM00001"));
+
+    var response = post("/api/files/edit", Map.of("path", file.toString(),
+        "sets", Map.of("(0010,0020):LO", "NEW1"), "outputDir", data.resolve("series2").toString()));
+
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    Path backup = data.resolve("series2/IM00001.bak");
+    assertThat(json(response).path("backup").asText()).isEqualTo(backup.toString());
+    assertThat(TestDicom.read(backup).getString(Tag.PatientID)).isEqualTo("P9");
+    assertThat(TestDicom.read(other).getString(Tag.PatientID)).isEqualTo("NEW1");
+  }
+
+  @Test
   void editRefusesToOverwriteOriginal() throws Exception {
     Path file = TestDicom.ct().write(data.resolve("a.dcm"));
     byte[] before = Files.readAllBytes(file);

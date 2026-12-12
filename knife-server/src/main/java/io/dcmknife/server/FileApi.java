@@ -4,7 +4,6 @@ import io.dcmknife.core.charset.CharsetCandidates;
 import io.dcmknife.core.charset.CharsetFixer;
 import io.dcmknife.core.config.AppPaths;
 import io.dcmknife.core.dicom.BatchRewriter;
-import io.dcmknife.core.dicom.FileWriteSupport;
 import io.dcmknife.core.dicom.TagPath;
 import io.dcmknife.core.dump.DumpOptions;
 import io.dcmknife.core.dump.DumpService;
@@ -41,7 +40,7 @@ final class FileApi {
     this.browser = new FileBrowser(paths);
   }
 
-  /** 修改结果；{@code backup} 只在原地修改时非空。 */
+  /** 修改结果；{@code backup} 是被替换文件的备份（原地修改，或输出位置已有同名文件时），否则为 null。 */
   record RewriteResult(String input, String output, String backup) {}
 
   record EditBody(String path, Map<String, String> sets, List<String> deletes, String outputDir, boolean inPlace) {}
@@ -69,7 +68,7 @@ final class FileApi {
         body.deletes().forEach(d -> deletes.add(TagPath.parse(d)));
       }
       Path outputDir = outputDir(body.outputDir(), body.inPlace());
-      rewrite(ctx, input, body.inPlace(), events -> edits.run(
+      rewrite(ctx, input, events -> edits.run(
           new EditRequest(List.of(input), sets, deletes, outputDir, body.inPlace()), events));
     });
     cfg.routes.post(FILES + "/charset-fix", ctx -> {
@@ -80,7 +79,7 @@ final class FileApi {
       CharsetFixer.checkCodes(source, target);
       var rewriteTarget = new BatchRewriter.Target(List.of(input), outputDir(body.outputDir(), body.inPlace()),
           body.inPlace());
-      rewrite(ctx, input, body.inPlace(),
+      rewrite(ctx, input,
           events -> BatchRewriter.run(rewriteTarget, ds -> CharsetFixer.fix(ds, source, target), events));
     });
   }
@@ -89,12 +88,14 @@ final class FileApi {
     BatchSummary run(EventSink events);
   }
 
-  private static void rewrite(Context ctx, Path input, boolean inPlace, Rewrite rewrite) {
-    String backup = inPlace ? FileWriteSupport.backupPath(input).toString() : null;
+  private static void rewrite(Context ctx, Path input, Rewrite rewrite) {
     var output = new AtomicReference<String>();
+    var backup = new AtomicReference<String>();
     BatchSummary summary = rewrite.run(e -> {
       if ("file_done".equals(e.event())) {
         output.set(String.valueOf(e.data().get("output")));
+        Object b = e.data().get("backup");
+        backup.set(b == null ? null : b.toString());
       }
     });
     if (!summary.failures().isEmpty() || output.get() == null) {
@@ -105,7 +106,7 @@ final class FileApi {
       ctx.status(UiServer.statusOf(code)).json(new KnifeError(f.code(), f.message(), code.hint()));
       return;
     }
-    ctx.json(new RewriteResult(input.toString(), output.get(), backup));
+    ctx.json(new RewriteResult(input.toString(), output.get(), backup.get()));
   }
 
   private static Path file(String path) {

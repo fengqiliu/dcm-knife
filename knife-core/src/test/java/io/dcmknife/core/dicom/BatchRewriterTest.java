@@ -65,6 +65,43 @@ class BatchRewriterTest {
     assertThat(Files.readAllBytes(f)).isEqualTo(before);
   }
 
+  @Test
+  void existingOutputFileIsBackedUpBeforeReplacing(@TempDir Path d) throws IOException {
+    Path f = TestDicom.ct().patient("A", "P1").write(d.resolve("series1/IM00001"));
+    Path other = TestDicom.ct().patient("B", "P9").write(d.resolve("series2/IM00001"));
+    List<KnifeEvent> events = new ArrayList<>();
+
+    BatchSummary s = BatchRewriter.run(new BatchRewriter.Target(List.of(f), d.resolve("series2"), false),
+        SET_PATIENT_ID, events::add);
+
+    assertThat(s.succeeded()).isEqualTo(1);
+    assertThat(TestDicom.read(other).getString(Tag.PatientID)).isEqualTo("P2");
+    Path backup = d.resolve("series2/IM00001.bak");
+    assertThat(TestDicom.read(backup).getString(Tag.PatientID)).isEqualTo("P9");
+    assertThat(events.get(0).data()).containsEntry("backup", backup.toString());
+  }
+
+  @Test
+  void newOutputFileHasNoBackup(@TempDir Path d) {
+    Path f = TestDicom.ct().write(d.resolve("a.dcm"));
+    List<KnifeEvent> events = new ArrayList<>();
+
+    BatchRewriter.run(new BatchRewriter.Target(List.of(f), d.resolve("out"), false), SET_PATIENT_ID, events::add);
+
+    assertThat(events.get(0).data()).doesNotContainKey("backup");
+    assertThat(d.resolve("out")).isDirectoryNotContaining("glob:**.bak*");
+  }
+
+  @Test
+  void inPlaceReportsBackup(@TempDir Path d) {
+    Path f = TestDicom.ct().write(d.resolve("a.dcm"));
+    List<KnifeEvent> events = new ArrayList<>();
+
+    BatchRewriter.run(new BatchRewriter.Target(List.of(f), null, true), SET_PATIENT_ID, events::add);
+
+    assertThat(events.get(0).data()).containsEntry("backup", d.resolve("a.dcm.bak").toString());
+  }
+
   /** 为目录建立另一个路径：先试符号链接，Windows 上无权限时改用目录联接（mklink /J，不需要管理员权限）。 */
   private static Path aliasOf(Path target, Path link) throws Exception {
     try {
