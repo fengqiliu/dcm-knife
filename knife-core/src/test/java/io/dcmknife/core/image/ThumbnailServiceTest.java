@@ -68,6 +68,34 @@ class ThumbnailServiceTest {
   }
 
   @Test
+  void rendersColorBaselineJpegWithCorrectColors() throws Exception {
+    var red = new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB);
+    for (int y = 0; y < 16; y++) {
+      for (int x = 0; x < 16; x++) {
+        red.setRGB(x, y, 0xD02020);
+      }
+    }
+    var jpeg = new ByteArrayOutputStream();
+    ImageIO.write(red, "jpeg", jpeg);
+    Attributes ds = TestDicom.ct().attributes();
+    ds.setInt(Tag.Rows, VR.US, 16);
+    ds.setInt(Tag.Columns, VR.US, 16);
+    ds.setInt(Tag.SamplesPerPixel, VR.US, 3);
+    ds.setString(Tag.PhotometricInterpretation, VR.CS, "YBR_FULL_422");
+    ds.setInt(Tag.PlanarConfiguration, VR.US, 0);
+    ds.setInt(Tag.BitsAllocated, VR.US, 8);
+    ds.setInt(Tag.BitsStored, VR.US, 8);
+    ds.setInt(Tag.HighBit, VR.US, 7);
+    Path file = TestDicom.writeEncapsulated(dir.resolve("rgb.dcm"), ds, UID.JPEGBaseline8Bit, jpeg.toByteArray());
+
+    int rgb = read(service.png(file, 256)).getRGB(8, 8);
+
+    assertThat((rgb >> 16) & 0xFF).as("red").isGreaterThan(170);
+    assertThat((rgb >> 8) & 0xFF).as("green").isLessThan(80);
+    assertThat(rgb & 0xFF).as("blue").isLessThan(80);
+  }
+
+  @Test
   void jpeg2000IsUnsupported() {
     Path file = TestDicom.writeEncapsulated(dir.resolve("j2k.dcm"), TestDicom.ct().attributes(),
         UID.JPEG2000, new byte[] {(byte) 0xFF, 0x4F, (byte) 0xFF, 0x51});

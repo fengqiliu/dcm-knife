@@ -5,14 +5,17 @@ import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
-import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystems;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.List;
 
 /** 浏览运行后端那台机器的文件系统。每次最多返回 {@link #MAX_ENTRIES} 项，目录在前，名称不区分大小写排序。 */
@@ -43,12 +46,28 @@ public final class FileBrowser {
     if (!Files.isDirectory(dir)) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, path + " 不是目录");
     }
-    record Named(Path path, String name, boolean directory) {}
+    record Named(Path path, String name, BasicFileAttributes attrs, boolean directory) {}
     List<Named> all = new ArrayList<>();
-    try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
-      for (Path p : stream) {
-        all.add(new Named(p, p.getFileName().toString(), Files.isDirectory(p)));
-      }
+    try {
+      // 深度 1 的遍历直接使用列目录时取得的属性（Windows 上来自 FindNextFile），网络共享上不必逐项 stat
+      Files.walkFileTree(dir, EnumSet.noneOf(FileVisitOption.class), 1, new SimpleFileVisitor<>() {
+        @Override
+        public FileVisitResult visitFile(Path p, BasicFileAttributes attrs) {
+          // 只有链接、联接等特殊条目才额外跟随一次，判断它是否指向目录
+          boolean directory = attrs.isDirectory()
+              || (attrs.isSymbolicLink() || attrs.isOther()) && Files.isDirectory(p);
+          all.add(new Named(p, p.getFileName().toString(), attrs, directory));
+          return FileVisitResult.CONTINUE;
+        }
+
+        @Override
+        public FileVisitResult visitFileFailed(Path p, IOException e) throws IOException {
+          if (p.equals(dir)) {
+            throw e;
+          }
+          return FileVisitResult.CONTINUE;
+        }
+      });
     } catch (AccessDeniedException e) {
       throw new KnifeException(ErrorCode.IO_ERROR, "没有权限读取目录 " + dir, e);
     } catch (IOException e) {
@@ -58,13 +77,9 @@ public final class FileBrowser {
         .thenComparing(Named::name, String.CASE_INSENSITIVE_ORDER));
     List<FileEntry> entries = new ArrayList<>(Math.min(all.size(), MAX_ENTRIES));
     for (Named n : all.subList(0, Math.min(all.size(), MAX_ENTRIES))) {
-      try {
-        var attrs = Files.readAttributes(n.path(), BasicFileAttributes.class);
-        entries.add(new FileEntry(n.name(), n.path().toString(), n.directory(),
-            n.directory() ? -1 : attrs.size(), attrs.lastModifiedTime().toInstant()));
-      } catch (IOException e) {
-        // 读不到属性的条目（无权限、已删除）直接跳过
-      }
+      boolean directory = n.directory();
+      entries.add(new FileEntry(n.name(), n.path().toString(), directory,
+          directory ? -1 : n.attrs().size(), n.attrs().lastModifiedTime().toInstant()));
     }
     Path parent = dir.getParent();
     return new Listing(dir.toString(), parent == null ? null : parent.toString(), entries,

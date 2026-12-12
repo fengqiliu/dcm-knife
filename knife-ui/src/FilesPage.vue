@@ -27,6 +27,7 @@ const fixTo = ref('ISO_IR 192')
 const busy = ref(false)
 const writeProblem = ref(null)
 const written = ref(null)
+let openSeq = 0
 
 const charset = computed(() => inspected.value?.charset)
 const rows = computed(() => flatten(inspected.value?.dataset || [], '', 0, search.value.trim().toLowerCase()))
@@ -108,6 +109,7 @@ async function browse(path) {
 }
 
 async function open(path) {
+  const seq = ++openSeq
   selected.value = path
   inspected.value = null
   inspectProblem.value = null
@@ -121,11 +123,13 @@ async function open(path) {
   outputDir.value = path.slice(0, path.lastIndexOf(sep)) + sep + 'dcmknife-out'
   inPlace.value = false
   try {
-    inspected.value = await request(query('/api/files/inspect', { path }))
-    fixFrom.value = inspected.value.charset?.suggested || 'GB18030'
+    const result = await request(query('/api/files/inspect', { path }))
+    if (seq !== openSeq) return
+    inspected.value = result
+    fixFrom.value = result.charset?.suggested || 'GB18030'
     thumbUrl.value = query('/api/files/thumbnail', { path, t: Date.now() })
   } catch (error) {
-    inspectProblem.value = error
+    if (seq === openSeq) inspectProblem.value = error
   }
 }
 
@@ -142,12 +146,23 @@ function target() {
 }
 
 async function write(path, data) {
+  // 以已显示的检查结果为准，避免切换文件期间把修改发给另一个文件
+  const file = inspected.value?.path
+  if (!file) return
   busy.value = true
   writeProblem.value = null
   written.value = null
   try {
-    written.value = await request(path, 'POST', { path: selected.value, ...target(), ...data })
+    const result = await request(path, 'POST', { path: file, ...target(), ...data })
     pending.value = []
+    if (result.backup) {
+      // 原地修改后文件内容已变，重新读取，避免在旧视图上重复修改
+      const keepDir = outputDir.value
+      await open(file)
+      outputDir.value = keepDir
+      inPlace.value = true
+    }
+    written.value = result
   } catch (error) {
     writeProblem.value = error
   } finally {

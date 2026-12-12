@@ -35,6 +35,21 @@ class FileBrowserTest {
   }
 
   @Test
+  void linkedDirectoriesAreListedAsDirectories() throws Exception {
+    Path target = Files.createDirectory(dir.resolve("target"));
+    try {
+      Files.createSymbolicLink(dir.resolve("link"), target);
+    } catch (Exception e) {
+      org.junit.jupiter.api.Assumptions.abort("无法创建符号链接：" + e.getMessage());
+    }
+
+    var listing = browser().list(dir.toString());
+
+    assertThat(listing.entries()).extracting(FileEntry::name, FileEntry::directory)
+        .contains(org.assertj.core.groups.Tuple.tuple("link", true));
+  }
+
+  @Test
   void truncatesLargeDirectories() throws Exception {
     for (int i = 0; i <= FileBrowser.MAX_ENTRIES; i++) {
       Files.createFile(dir.resolve("f" + i));
