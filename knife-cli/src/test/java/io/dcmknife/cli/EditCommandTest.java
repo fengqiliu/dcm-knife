@@ -61,6 +61,19 @@ class EditCommandTest {
   }
 
   @Test
+  void existingOutputIsBackedUpAndReportedInJsonl(@TempDir Path d) {
+    Path in = TestDicom.ct().patient("A", "P1").write(d.resolve("series1/IM00001"));
+    TestDicom.ct().patient("B", "P9").write(d.resolve("series2/IM00001"));
+    var r = CliHarness.run("edit", in.toString(), "--set", "PatientID=P2", "-o", d.resolve("series2").toString(),
+        "--format", "jsonl");
+    assertThat(r.exitCode()).as(r.stderr()).isZero();
+    var done = r.stdoutJsonLines().getFirst();
+    ContractAssertions.assertEventValid("batch", done);
+    assertThat(done.path("backup").asText()).isEqualTo(d.resolve("series2/IM00001.bak").toString());
+    assertThat(TestDicom.read(d.resolve("series2/IM00001.bak")).getString(Tag.PatientID)).isEqualTo("P9");
+  }
+
+  @Test
   void jsonlEventsAndPartialFailureExit1(@TempDir Path d) {
     Path ok = TestDicom.ct().write(d.resolve("in/a.dcm"));
     TestDicom.ct().charset("ISO_IR 100").write(d.resolve("in/b.dcm"));

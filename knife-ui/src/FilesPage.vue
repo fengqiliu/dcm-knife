@@ -155,7 +155,7 @@ async function write(path, data) {
   try {
     const result = await request(path, 'POST', { path: file, ...target(), ...data })
     pending.value = []
-    if (result.backup) {
+    if (result.output === file) {
       // 原地修改后文件内容已变，重新读取，避免在旧视图上重复修改
       const keepDir = outputDir.value
       await open(file)
@@ -260,7 +260,7 @@ onMounted(async () => {
           </p>
           <p v-if="written" class="feedback success" role="status">
             已写出 <span class="mono">{{ written.output }}</span>
-            <small v-if="written.backup">原文件备份为 <span class="mono">{{ written.backup }}</span></small>
+            <small v-if="written.backup">被替换的文件已备份为 <span class="mono">{{ written.backup }}</span></small>
             <button type="button" @click="openWritten">打开输出文件</button>
           </p>
         </div>

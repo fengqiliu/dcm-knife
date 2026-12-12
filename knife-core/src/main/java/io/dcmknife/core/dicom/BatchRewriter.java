@@ -27,9 +27,9 @@ import org.dcm4che3.io.DicomOutputStream;
  *
  * <ul>
  *   <li>逐个文件流式处理：完整读入（含像素数据）→ 变换 → 按原传输语法写出，文件元信息按新数据集重新生成；
- *   <li>输出到目录时保留相对路径；原地修改时先备份为 {@code .bak}（已存在时依次编号）；
+ *   <li>输出到目录时保留相对路径；原地修改，或输出位置已有同名文件时，先把将被替换的文件备份为 {@code .bak}（已存在时依次编号）；
  *   <li>非 DICOM 文件和 DICOMDIR 记为跳过，单个文件出错记为失败，都不影响后续文件；
- *   <li>事件：{@code file_done {path, output}}、{@code file_skipped|file_error {path, code, message}}、
+ *   <li>事件：{@code file_done {path, output, backup?}}、{@code file_skipped|file_error {path, code, message}}、
  *       每 100 个文件和结束时 {@code progress {done, total, failed}}。
  * </ul>
  */
@@ -129,8 +129,11 @@ public final class BatchRewriter {
         newFmi.setString(Tag.SourceApplicationEntityTitle, VR.AE,
             fmi.getString(Tag.SourceApplicationEntityTitle));
       }
-      if (inPlace) {
-        Files.copy(file, FileWriteSupport.backupPath(file), StandardCopyOption.COPY_ATTRIBUTES);
+      // 原地修改时备份原文件；写到目录时若已有同名文件（例如另一个序列的 IM00001），也先备份，绝不静默覆盖
+      Path backup = null;
+      if (Files.exists(output)) {
+        backup = FileWriteSupport.backupPath(output);
+        Files.copy(output, backup, StandardCopyOption.COPY_ATTRIBUTES);
       }
       FileWriteSupport.writeAtomically(output, out -> {
         var dos = new DicomOutputStream(out, UID.ExplicitVRLittleEndian);
@@ -138,7 +141,9 @@ public final class BatchRewriter {
         dos.finish();
       });
       collector.succeeded();
-      events.emit(KnifeEvent.of("file_done", data("path", file.toString(), "output", output.toString())));
+      events.emit(KnifeEvent.of("file_done", backup == null
+          ? data("path", file.toString(), "output", output.toString())
+          : data("path", file.toString(), "output", output.toString(), "backup", backup.toString())));
     } catch (KnifeException e) {
       var err = e.toError();
       fail(events, collector, file, err.code(), err.message());
