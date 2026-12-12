@@ -26,6 +26,7 @@
     <dcm4che.version>5.36.0</dcm4che.version>
     <picocli.version>4.7.7</picocli.version>
     <jackson.version>2.23.0</jackson.version>
+    <sqlite-jdbc.version>3.55.0.0</sqlite-jdbc.version>
     <slf4j.version>2.0.20</slf4j.version>
     <logback.version>1.5.38</logback.version>
     <junit.version>5.14.4</junit.version>
@@ -110,6 +111,11 @@
         <groupId>org.dcm4che</groupId>
         <artifactId>dcm4che-imageio</artifactId>
         <version>${dcm4che.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.xerial</groupId>
+        <artifactId>sqlite-jdbc</artifactId>
+        <version>${sqlite-jdbc.version}</version>
       </dependency>
       <dependency>
         <groupId>info.picocli</groupId>
