@@ -7,6 +7,7 @@ import io.dcmknife.cli.commands.DumpCommand;
 import io.dcmknife.cli.commands.EchoCommand;
 import io.dcmknife.cli.commands.EditCommand;
 import io.dcmknife.cli.commands.FindCommand;
+import io.dcmknife.cli.commands.GenCommand;
 import io.dcmknife.cli.commands.GetCommand;
 import io.dcmknife.cli.commands.MoveCommand;
 import io.dcmknife.cli.commands.NodeCommand;
@@ -27,7 +28,7 @@ import picocli.CommandLine.Spec;
     mixinStandardHelpOptions = true,
     description = "DICOM 对接调试工具",
     subcommands = {VersionCommand.class, NodeCommand.class, DumpCommand.class,
-        CharsetCommand.class, EditCommand.class, AnonCommand.class,
+        CharsetCommand.class, EditCommand.class, AnonCommand.class, GenCommand.class,
         EchoCommand.class, ScpCommand.class, StoreCommand.class,
         FindCommand.class, MoveCommand.class, GetCommand.class,
         CapabilitiesCommand.class, SchemaCommand.class, UiCommand.class})

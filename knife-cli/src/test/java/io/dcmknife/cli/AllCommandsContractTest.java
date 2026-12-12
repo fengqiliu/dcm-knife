@@ -155,6 +155,12 @@ class AllCommandsContractTest {
         a("charset", "fix", t.resolve("gb").toString(), "--from", "gb18030", "--to", "utf8", "--format", "json"),
         null, 2));
 
+    l.add(new Invocation("gen ok", "gen", a("gen", "--template", "builtin:CT", "--studies", "2",
+        "-o", out("gen-json"), "--format", "json"), null, 0));
+    l.add(new Invocation("gen jsonl", "gen", a("gen", "--template", "builtin:US", "--count", "3",
+        "-o", out("gen-jsonl"), "--format", "jsonl"), "batch", 0));
+    l.add(new Invocation("gen invalid", "gen", a("gen", "--template", "builtin:BAD",
+        "-o", out("gen-bad"), "--format", "json"), null, 2));
     l.add(new Invocation("edit ok", "edit",
         a("edit", dir, "--set", "PatientID=P9", "-o", out("edit-json"), "--format", "json"), null, 0));
     l.add(new Invocation("edit jsonl", "edit",

@@ -14,6 +14,7 @@ import io.dcmknife.core.dicom.BatchRewriter;
 import io.dcmknife.core.dicom.TagPath;
 import io.dcmknife.core.edit.EditRequest;
 import io.dcmknife.core.edit.EditService;
+import io.dcmknife.core.gen.Generator;
 import io.dcmknife.core.net.ScuConnector;
 import io.dcmknife.core.net.Timeouts;
 import io.dcmknife.core.result.ErrorCode;
@@ -62,7 +63,22 @@ final class TaskApi {
 
   record CharsetFixBody(List<String> inputs, String from, String to, String outputDir, boolean inPlace) {}
 
+  record GenBody(String template, String outputDir, int studies, int series, int instances,
+      String patientId, String patientName) {}
+
   void register(JavalinConfig cfg) {
+    cfg.routes.post(TASKS + "/gen", ctx -> {
+      GenBody body = UiServer.body(ctx, GenBody.class);
+      String template = required(body.template(), "模板");
+      if (!template.startsWith("builtin:")) template = scope.path(template).toString();
+      var req = new Generator.Request(template, scope.path(body.outputDir()), body.studies(), body.series(),
+          body.instances(), body.patientId(), body.patientName());
+      ctx.status(202).json(tasks.start("gen", "生成 " + req.total() + " 个测试实例", (events, stop) -> {
+        var result = new Generator().run(req, events, stop);
+        return result.failed() == 0 ? result : new TaskRegistry.FailedResult(result,
+            ErrorCode.PARTIAL_FAILURE.toError(result.failed() + " 个文件生成失败"));
+      }));
+    });
     cfg.routes.get(TASKS, ctx -> ctx.json(tasks.list()));
     cfg.routes.get(TASKS + "/{id}", ctx -> ctx.json(tasks.get(ctx.pathParam("id"))));
     cfg.routes.post(TASKS + "/{id}/stop", ctx -> ctx.json(tasks.stop(ctx.pathParam("id"))));

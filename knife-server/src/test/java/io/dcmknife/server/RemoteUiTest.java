@@ -54,11 +54,16 @@ class RemoteUiTest {
       }
       assertThat(send("/query/find", Map.of()).statusCode()).isEqualTo(401);
       assertThat(send("/query/move", Map.of()).statusCode()).isEqualTo(401);
+      assertThat(send("/tasks/gen", Map.of()).statusCode()).isEqualTo(401);
       assertThat(send("/session/login", Map.of("token", "wrong")).statusCode()).isEqualTo(401);
       var login = send("/session/login", Map.of("token", token));
       session = json.readTree(login.body()).path("session").asText();
       assertThat(session).isNotBlank().isNotEqualTo(token);
       assertThat(json.readTree(send("/files/roots", null).body()).size()).isOne();
+      assertThat(send("/tasks/gen", Map.of("template", "builtin:CT", "outputDir", home.toString(),
+          "studies", 1, "series", 1, "instances", 1)).statusCode()).isEqualTo(403);
+      assertThat(send("/tasks/gen", Map.of("template", home.resolve("outside.dcm").toString(),
+          "outputDir", root.toString(), "studies", 1, "series", 1, "instances", 1)).statusCode()).isEqualTo(403);
       assertThat(send("/files?path=" + enc(home), null).statusCode()).isEqualTo(403);
       assertThat(send("/scp/mwl/worklist/open", Map.of("path", home.resolve("outside.json").toString()))
           .statusCode()).isEqualTo(403);

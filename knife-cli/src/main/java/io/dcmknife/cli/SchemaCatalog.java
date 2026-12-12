@@ -16,9 +16,9 @@ public final class SchemaCatalog {
   /** 外层结构 schema 的名字。 */
   public static final String ENVELOPE = "envelope";
 
-  /** 事件 schema 不叫命令名的命令（键是空格分隔的命令路径）：edit、anon、charset fix 的事件都是 batch。 */
+  /** 事件 schema 不叫命令名的命令（键是空格分隔的命令路径）：edit、anon、gen、charset fix 的事件都是 batch。 */
   private static final Map<String, String> EVENTS_ALIASES =
-      Map.of("edit", "batch", "anon", "batch", "charset fix", "batch");
+      Map.of("gen", "batch", "edit", "batch", "anon", "batch", "charset fix", "batch");
 
   private SchemaCatalog() {}
 
@@ -29,7 +29,7 @@ public final class SchemaCatalog {
     return name.equals(ENVELOPE) ? "envelope.schema.json" : name + ".result.schema.json";
   }
 
-  /** 命令路径（如 [charset, fix]）的事件 schema 名字：先查别名（edit、anon、charset fix 为 batch），否则用顶层命令名。 */
+  /** 命令路径（如 [charset, fix]）的事件 schema 名字：先查别名（edit、anon、gen、charset fix 为 batch），否则用顶层命令名。 */
   public static String eventsName(List<String> path) {
     return EVENTS_ALIASES.getOrDefault(String.join(" ", path), path.getFirst());
   }

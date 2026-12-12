@@ -344,6 +344,18 @@ class TaskApiTest {
     assertThat(post(api + "import", Map.of("format", "json", "text", "[null]")).statusCode()).isEqualTo(400);
   }
 
+  @Test
+  void generateRunsAsBatch() throws Exception {
+    var body = Map.of("template", "builtin:CT", "outputDir", data.resolve("generated").toString(),
+        "studies", 2, "series", 2, "instances", 3);
+    var task = post("/api/tasks/gen", body);
+    assertThat(task.statusCode()).as(task.body()).isEqualTo(202);
+    JsonNode done = await(json(task).path("id").asText());
+    assertThat(done.at("/result/succeeded").asInt()).as(done.toString()).isEqualTo(12);
+    assertThat(done.path("done").asInt()).isEqualTo(12);
+    assertThat(done.path("recent").size()).isEqualTo(12);
+  }
+
   private Path cts(String name, int n) {
     Path dir = data.resolve(name);
     String study = TestDicom.newUid();
