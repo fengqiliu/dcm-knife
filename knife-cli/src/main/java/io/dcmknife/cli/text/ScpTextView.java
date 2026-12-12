@@ -2,6 +2,7 @@ package io.dcmknife.cli.text;
 
 import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.qr.IndexProgress;
 import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.scp.ScpSummary;
 import java.io.PrintStream;
@@ -26,7 +27,18 @@ public final class ScpTextView {
       String line = switch (e.event()) {
         case "scp_started" -> "已启动：AE " + d.get("aet") + "，监听 " + d.get("host") + ":" + d.get("port")
             + (d.containsKey("dir") ? "，收图目录 " + d.get("dir") : "")
-            + (d.containsKey("data") ? "，数据文件 " + d.get("data") : "") + "（Ctrl+C 停止）";
+            + (d.containsKey("data") ? "，数据文件 " + d.get("data") : "")
+            + (d.containsKey("indexed") ? "，已索引 " + d.get("indexed") + " 个实例" : "") + "（Ctrl+C 停止）";
+        case "index_progress" -> Boolean.TRUE.equals(d.get("done"))
+            ? indexLine(d.get("scanned"), d.get("indexed"), d.get("unchanged"), d.get("removed"), d.get("failed"),
+                d.get("elapsedMs"))
+            : "索引中：已扫描 " + d.get("scanned") + " 个文件，新增 " + d.get("indexed") + " 个";
+        case "qr_query" -> "查询 来自 " + d.get("callingAet") + "（" + d.get("model") + " · " + d.get("level")
+            + "）：匹配 " + d.get("matches") + " 条，条件 " + d.get("keys");
+        case "qr_retrieve" -> d.get("op") + " 来自 " + d.get("callingAet")
+            + (d.get("destination") == null ? "" : " → " + d.get("destination")) + "：共 " + d.get("instances")
+            + " 个，成功 " + d.get("completed") + "，失败 " + d.get("failed")
+            + (Boolean.TRUE.equals(d.get("canceled")) ? "（已取消）" : "");
         case "mwl_query" -> "查询 来自 " + d.get("callingAet") + "：匹配 " + d.get("matches") + " 条，条件 "
             + d.get("keys");
         case "file_stored" -> "收到 " + d.get("sopInstanceUid") + "  来自 " + d.get("callingAet") + "  患者 "
@@ -48,6 +60,16 @@ public final class ScpTextView {
         }
       }
     };
+  }
+
+  public static String indexLine(IndexProgress p) {
+    return indexLine(p.scanned(), p.indexed(), p.unchanged(), p.removed(), p.failed(), p.elapsedMs());
+  }
+
+  private static String indexLine(Object scanned, Object indexed, Object unchanged, Object removed, Object failed,
+      Object elapsedMs) {
+    return "索引完成：扫描 " + scanned + " 个文件，新增 " + indexed + "，未变 " + unchanged + "，删除 " + removed
+        + "，无法识别 " + failed + "，用时 " + ((Number) elapsedMs).longValue() / 1000 + " 秒";
   }
 
   private static String association(AssociationReport r) {

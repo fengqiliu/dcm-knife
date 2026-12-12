@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "scp store/mwl --format jsonl 的事件行；最后一行是 event=result 的外层结果（由 envelope 校验）",
+  "description": "scp store/mwl/qr --format jsonl 的事件行；最后一行是 event=result 的外层结果（由 envelope 校验）",
   "type": "object",
   "required": [
     "event",
@@ -31,6 +31,10 @@
         },
         "data": {
           "type": "string"
+        },
+        "indexed": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
@@ -178,6 +182,148 @@
         "callingAet",
         "keys",
         "matches"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "index_progress"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "indexed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unchanged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "elapsedMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "done": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "scanned",
+        "indexed",
+        "unchanged",
+        "removed",
+        "failed",
+        "elapsedMs",
+        "done"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "qr_query"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "callingAet": {
+          "type": "string"
+        },
+        "model": {
+          "enum": [
+            "PATIENT_ROOT",
+            "STUDY_ROOT"
+          ]
+        },
+        "level": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keys": {
+          "type": "object"
+        },
+        "matches": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "callingAet",
+        "model",
+        "level",
+        "keys",
+        "matches"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "qr_retrieve"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "callingAet": {
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "C-MOVE",
+            "C-GET"
+          ]
+        },
+        "destination": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "instances": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "completed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warning": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "canceled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "callingAet",
+        "op",
+        "destination",
+        "instances",
+        "completed",
+        "failed",
+        "warning",
+        "canceled"
       ],
       "additionalProperties": false
     }

@@ -183,6 +183,10 @@ class AllCommandsContractTest {
         "--duration", "1", "--dir", out("scp-recv"), "--format", "jsonl"), "scp", 0));
     l.add(new Invocation("scp store json", "scp", a("scp", "store", "--port", "0", "--bind", "127.0.0.1",
         "--duration", "1", "--dir", out("scp-recv-json"), "--format", "json"), null, 0));
+    l.add(new Invocation("scp qr reindex-only json", "scp", a("scp", "qr", "--reindex-only", "--dir", dir,
+        "--home", t.resolve("qr-home").toString(), "--format", "json"), null, 0));
+    l.add(new Invocation("scp qr serve jsonl", "scp", a("scp", "qr", "--port", "0", "--bind", "127.0.0.1",
+        "--duration", "1", "--dir", dir, "--home", t.resolve("qr-home2").toString(), "--format", "jsonl"), "scp", 0));
     l.add(new Invocation("scp store bad status", "scp",
         a("scp", "store", "--respond-status", "xyz", "--format", "json"), null, 2));
 
