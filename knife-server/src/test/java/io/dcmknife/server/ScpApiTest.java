@@ -16,6 +16,9 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
@@ -205,5 +208,48 @@ class ScpApiTest {
     var active = ScpApi.Listener.class.getDeclaredField("active");
     active.setAccessible(true);
     active.set(listener, service);
+  }
+
+  /** 停止要等后台工作（最长 --commit-delay 加 15 秒）：期间界面轮询的快照不能被卡住。 */
+  @Test
+  void snapshotDoesNotWaitForDrainingStop() throws Exception {
+    var paths = AppPaths.resolve(home, null);
+    Files.createDirectories(paths.received());
+    var stopping = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    try (var api = new ScpApi(paths, new DiagnosisStore(paths), new FileScope(paths, false, null))) {
+      api.qrFactory = (opts, index, destinations, events, reports) ->
+          new ScpBase("test-qr", opts.aet(), opts.bindHost(), opts.port(), Set.of(), events, reports) {
+            @Override
+            protected Map<String, Object> startedData() {
+              return Map.of();
+            }
+
+            @Override
+            public void start() {}
+
+            @Override
+            public void stop() {
+              stopping.countDown();
+              try {
+                release.await(20, TimeUnit.SECONDS);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+            }
+          };
+      api.qr.start(new ScpApi.Options("QRSCP", 0, paths.received().toString()));
+      var stop = CompletableFuture.supplyAsync(api.qr::stop);
+      assertThat(stopping.await(5, TimeUnit.SECONDS)).isTrue();
+
+      var snapshot = CompletableFuture.supplyAsync(api.qr::snapshot);
+      try {
+        assertThat(snapshot.get(2, TimeUnit.SECONDS).running()).as("停止进行中仍显示运行").isTrue();
+      } finally {
+        release.countDown();
+      }
+      assertThat(stop.get(10, TimeUnit.SECONDS).running()).isFalse();
+      assertThat(api.qr.snapshot().running()).isFalse();
+    }
   }
 }

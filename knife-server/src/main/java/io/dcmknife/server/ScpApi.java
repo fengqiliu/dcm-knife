@@ -274,6 +274,8 @@ final class ScpApi implements AutoCloseable {
     private final String kind;
     private Path path;
     private ScpBase active;
+    /** 正在停止的服务：停止可能要等后台工作十几秒，期间不持锁，快照照常返回（仍显示运行中）。 */
+    private ScpBase stopping;
     private ScpSummary last;
     private Log log = new Log();
     private Thread worker;
@@ -379,12 +381,36 @@ final class ScpApi implements AutoCloseable {
       }
     }
 
-    synchronized Snapshot stop() {
-      if (active != null) {
-        active.stop();
-        last = active.port() > 0 ? active.summary() : last;
-        active = null;
-        log.accept(KnifeEvent.of("scp_stopped", null));
+    /** 停止服务；在锁外等待服务停下，同时到来的停止请求等前一个做完。 */
+    Snapshot stop() {
+      ScpBase service;
+      synchronized (this) {
+        while (stopping != null) {
+          try {
+            wait();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return snapshot();
+          }
+        }
+        if (active == null) {
+          return snapshot();
+        }
+        service = active;
+        stopping = service;
+      }
+      try {
+        service.stop();
+      } finally {
+        synchronized (this) {
+          last = service.port() > 0 ? service.summary() : last;
+          if (active == service) {
+            active = null;
+          }
+          stopping = null;
+          log.accept(KnifeEvent.of("scp_stopped", null));
+          notifyAll();
+        }
       }
       return snapshot();
     }
@@ -394,8 +420,10 @@ final class ScpApi implements AutoCloseable {
       return new Snapshot(active != null, path, summary, log.entries(), log.index, log.error);
     }
 
-    synchronized void close() {
-      closed = true;
+    void close() {
+      synchronized (this) {
+        closed = true;
+      }
       stop();
     }
   }
