@@ -11,6 +11,7 @@ import io.dcmknife.core.config.SettingsStore;
 import io.dcmknife.core.diag.DiagnosisStore;
 import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.event.KnifeEvent;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.mwl.MwlScp;
 import io.dcmknife.core.mwl.MwlScpOptions;
 import io.dcmknife.core.mwl.WorklistSource;
@@ -64,7 +65,7 @@ public final class ScpCommand implements Callable<Integer> {
   }
 
   CommandContext context() {
-    return new CommandContext(global, parent.out(), parent.err());
+    return new CommandContext(global, parent.out(), parent.err(), parent.stop());
   }
 
   /** 各服务端共用的自动退出选项。 */
@@ -159,7 +160,7 @@ public final class ScpCommand implements Callable<Integer> {
       }
       try {
         var scp = new StorageScp(opts, sink, new DiagnosisStore(ctx.paths()), index);
-        ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings);
+        ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings, ctx.stop());
         return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
       } finally {
         if (index != null) {
@@ -229,7 +230,7 @@ public final class ScpCommand implements Callable<Integer> {
       EventSink sink = ScpRunner.counting(cond,
           withFirewallCheck(baseSink(ctx), warnings, FirewallAdvisor::checkIfWindows));
       var scp = new MwlScp(opts, sink, new DiagnosisStore(ctx.paths()));
-      ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings);
+      ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings, ctx.stop());
       return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
     }
   }
@@ -292,7 +293,8 @@ public final class ScpCommand implements Callable<Integer> {
           Runtime.getRuntime().addShutdownHook(hook);
           try {
             IndexProgress p = index.sync(target,
-                q -> events.emit(KnifeEvent.of("index_progress", QrScp.progress(q))), cancelled::get);
+                q -> events.emit(KnifeEvent.of("index_progress", QrScp.progress(q))),
+                () -> cancelled.get() || ctx.stop().stopped());
             return CommandResult.success(NAME, p);
           } finally {
             finished.countDown();
@@ -312,7 +314,7 @@ public final class ScpCommand implements Callable<Integer> {
             withFirewallCheck(baseSink(ctx), warnings, FirewallAdvisor::checkIfWindows));
         var scp = new QrScp(opts, index, new MoveDestinations(new NodeStore(ctx.paths())), sink,
             new DiagnosisStore(ctx.paths()));
-        ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings);
+        ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings, ctx.stop());
         return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
       }
     }
@@ -345,15 +347,20 @@ public final class ScpCommand implements Callable<Integer> {
     return data;
   }
 
-  /** 运行到退出条件满足；Ctrl+C 时以 INTERRUPTED 结束并照常输出汇总。 */
+  /**
+   * 运行到退出条件满足；Ctrl+C 或进程内调用方触发 {@code stop} 时以 INTERRUPTED 结束并照常输出汇总。
+   * {@code stop} 的回调只发出停止请求、不等待，不阻塞触发方。
+   */
   static ScpSummary runWithShutdownHook(List<Startable> scps, ScpExitCondition cond, EventSink sink,
-      List<KnifeWarning> warnings) {
+      List<KnifeWarning> warnings, StopSignal stop) {
     var runner = new ScpRunner();
     Thread hook = new Thread(() -> runner.stop(ScpExitCondition.INTERRUPTED, 10_000), "dcmknife-scp-stop");
     Runtime.getRuntime().addShutdownHook(hook);
+    Runnable unbind = stop.onStop(() -> runner.stop(ScpExitCondition.INTERRUPTED, 0));
     try {
       return runner.runUntil(scps, cond, sink, warnings);
     } finally {
+      unbind.run();
       try {
         Runtime.getRuntime().removeShutdownHook(hook);
       } catch (IllegalStateException e) {

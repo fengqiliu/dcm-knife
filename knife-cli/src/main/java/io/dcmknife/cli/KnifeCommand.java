@@ -16,6 +16,7 @@ import io.dcmknife.cli.commands.ScpCommand;
 import io.dcmknife.cli.commands.StoreCommand;
 import io.dcmknife.cli.commands.UiCommand;
 import io.dcmknife.cli.commands.VersionCommand;
+import io.dcmknife.core.event.StopSignal;
 import java.io.PrintStream;
 import java.util.concurrent.Callable;
 import picocli.CommandLine.Command;
@@ -35,12 +36,23 @@ import picocli.CommandLine.Spec;
 public final class KnifeCommand implements Callable<Integer> {
   private final PrintStream out;
   private final PrintStream err;
+  private final StopSignal stop;
 
   @Spec CommandSpec spec;
 
   public KnifeCommand(PrintStream out, PrintStream err) {
+    this(out, err, new StopSignal());
+  }
+
+  public KnifeCommand(PrintStream out, PrintStream err, StopSignal stop) {
     this.out = out;
     this.err = err;
+    this.stop = stop;
+  }
+
+  /** 进程内调用方的停止信号；命令行下不会被触发（Ctrl+C 仍走各命令的关闭钩子）。 */
+  public StopSignal stop() {
+    return stop;
   }
 
   public PrintStream out() {

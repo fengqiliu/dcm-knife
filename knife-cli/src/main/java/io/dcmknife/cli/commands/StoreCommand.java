@@ -54,7 +54,7 @@ public final class StoreCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err());
+    var ctx = new CommandContext(global, parent.out(), parent.err(), parent.stop());
     return Runner.execute(ctx, NAME, this::run, StoreTextView::summary);
   }
 
@@ -71,7 +71,8 @@ public final class StoreCommand implements Callable<Integer> {
         new NodeStore(ctx.paths()).list());
     EventSink sink = ctx.format() == Format.TEXT
         ? StoreTextView.eventPrinter(ctx.output().out()) : ctx.events();
-    StoreResult r = service.run(new StoreRequest(node, inputs, parallel, resume, confirmProduction), sink);
+    StoreResult r = service.run(new StoreRequest(node, inputs, parallel, resume, confirmProduction), sink,
+        ctx.stop());
     if (r.failed() + r.notSent() > 0) {
       return CommandResult.failure(NAME, ErrorCode.PARTIAL_FAILURE.toError(
           r.failed() + " 个失败、" + r.notSent() + " 个未发送；可用 --resume " + r.jobId() + " 续传"), r);

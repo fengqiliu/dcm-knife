@@ -5,7 +5,6 @@ import io.dcmknife.cli.GlobalOptions;
 import io.dcmknife.cli.KnifeCommand;
 import io.dcmknife.cli.Runner;
 import io.dcmknife.cli.text.BatchTextView;
-import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.gen.Generator;
 import java.nio.file.Path;
 import java.util.concurrent.Callable;
@@ -38,10 +37,10 @@ public final class GenCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err());
+    var ctx = new CommandContext(global, parent.out(), parent.err(), parent.stop());
     return Runner.execute(ctx, "gen", context -> {
       var req = new Generator.Request(template, output, studies, series, instances, patientId, patientName);
-      return BatchResults.toResult("gen", new Generator().run(req, context.events(), StopSignal.NEVER));
+      return BatchResults.toResult("gen", new Generator().run(req, context.events(), context.stop()));
     }, BatchTextView::render);
   }
 }

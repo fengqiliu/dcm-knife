@@ -35,7 +35,7 @@ public final class UiCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err());
+    var ctx = new CommandContext(global, parent.out(), parent.err(), parent.stop());
     try {
       var paths = ctx.paths();
       Runnable closeLogs = LoggingSetup.configure(paths.logs(), ctx.verbose());

@@ -4,6 +4,7 @@ import io.dcmknife.cli.output.Format;
 import io.dcmknife.cli.output.OutputWriter;
 import io.dcmknife.core.config.AppPaths;
 import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.event.StopSignal;
 import java.io.PrintStream;
 import java.nio.file.Path;
 
@@ -13,10 +14,16 @@ public final class CommandContext {
   private final OutputWriter output;
   private final PrintStream err;
   private final EventSink events;
+  private final StopSignal stop;
   private AppPaths paths;
 
   public CommandContext(GlobalOptions options, PrintStream out, PrintStream err) {
+    this(options, out, err, StopSignal.NEVER);
+  }
+
+  public CommandContext(GlobalOptions options, PrintStream out, PrintStream err, StopSignal stop) {
     this.options = options;
+    this.stop = stop;
     this.output = new OutputWriter(options.format(), out, err);
     this.err = err;
     this.events = output.eventSink(options.verbose());
@@ -35,6 +42,11 @@ public final class CommandContext {
       paths = AppPaths.resolve(homeOption(), System.getProperty("dcmknife.home"));
     }
     return paths;
+  }
+
+  /** 进程内调用方的停止信号；不支持停止的调用路径为 {@link StopSignal#NEVER}。 */
+  public StopSignal stop() {
+    return stop;
   }
 
   public EventSink events() {

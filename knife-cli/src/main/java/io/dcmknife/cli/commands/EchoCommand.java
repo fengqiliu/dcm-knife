@@ -34,7 +34,7 @@ public final class EchoCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err());
+    var ctx = new CommandContext(global, parent.out(), parent.err(), parent.stop());
     return Runner.execute(ctx, NAME, this::run, EchoCommand::render);
   }
 

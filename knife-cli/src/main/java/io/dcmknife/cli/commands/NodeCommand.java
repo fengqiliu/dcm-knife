@@ -39,7 +39,7 @@ public final class NodeCommand implements Callable<Integer> {
   }
 
   private CommandContext context() {
-    return new CommandContext(global, parent.out(), parent.err());
+    return new CommandContext(global, parent.out(), parent.err(), parent.stop());
   }
 
   @Command(name = "add", description = "添加节点", mixinStandardHelpOptions = true)
