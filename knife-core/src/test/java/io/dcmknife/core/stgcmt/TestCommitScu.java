@@ -54,6 +54,8 @@ public final class TestCommitScu implements AutoCloseable {
   private final BlockingQueue<Report> reports = new LinkedBlockingQueue<>();
   /** false 时收到 N-EVENT-REPORT 不回响应（模拟不应答的设备）。 */
   private volatile boolean answerReports = true;
+  /** 置位后 {@link #request} 立即释放关联。 */
+  private volatile boolean releaseNow;
 
   public TestCommitScu(String aet) {
     ae = new ApplicationEntity(aet);
@@ -89,6 +91,11 @@ public final class TestCommitScu implements AutoCloseable {
   public TestCommitScu ignoreReports() {
     answerReports = false;
     return this;
+  }
+
+  /** 让正在 {@link #request} 中保持的关联立即释放。 */
+  public void releaseNow() {
+    releaseNow = true;
   }
 
   /** 监听本机空闲端口，接收对方新开关联发来的报告；返回端口。 */
@@ -139,7 +146,7 @@ public final class TestCommitScu implements AutoCloseable {
       rsp.next();
       int status = rsp.getCommand().getInt(Tag.Status, -1);
       long deadline = System.currentTimeMillis() + holdMs;
-      while (System.currentTimeMillis() < deadline && (reports.isEmpty() || !answerReports)) {
+      while (System.currentTimeMillis() < deadline && !releaseNow && (reports.isEmpty() || !answerReports)) {
         Thread.sleep(20);
       }
       return status;

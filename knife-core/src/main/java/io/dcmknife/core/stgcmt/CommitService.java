@@ -64,6 +64,8 @@ public final class CommitService extends AbstractDicomService {
   private final DiagnosisStore store;
   private final Consumer<AssociationReport> outbound;
   private final Timing timing;
+  /** 测试用：确认原关联可用之后、在原关联上发送之前调用。 */
+  private final Consumer<Association> beforeSameReport;
   private final AtomicInteger requests = new AtomicInteger();
   private final AtomicInteger reportsFailed = new AtomicInteger();
   private final Set<Job> pending = ConcurrentHashMap.newKeySet();
@@ -82,7 +84,14 @@ public final class CommitService extends AbstractDicomService {
   /** @param timing 时限，null 为 {@link Timing#DEFAULT} */
   public CommitService(CommitOptions opts, CommitLookup lookup, EventSink events, ReplyTargets targets,
       String localAet, DiagnosisStore store, Consumer<AssociationReport> outbound, Timing timing) {
+    this(opts, lookup, events, targets, localAet, store, outbound, timing, as -> {});
+  }
+
+  CommitService(CommitOptions opts, CommitLookup lookup, EventSink events, ReplyTargets targets,
+      String localAet, DiagnosisStore store, Consumer<AssociationReport> outbound, Timing timing,
+      Consumer<Association> beforeSameReport) {
     super(UID.StorageCommitmentPushModel);
+    this.beforeSameReport = beforeSameReport;
     this.timing = timing == null ? Timing.DEFAULT : timing;
     this.opts = opts;
     this.lookup = lookup;
@@ -206,6 +215,7 @@ public final class CommitService extends AbstractDicomService {
         reportOnNewAssociation();
         return;
       }
+      beforeSameReport.accept(as);
       int eventType = outcome.failed().isEmpty() ? 1 : 2;
       CompletableFuture<Integer> status = new CompletableFuture<>();
       DimseRSPHandler handler = new DimseRSPHandler(as.nextMessageID()) {
@@ -225,6 +235,12 @@ public final class CommitService extends AbstractDicomService {
         as.neventReport(UID.StorageCommitmentPushModel, INSTANCE_UID, eventType, eventInfo(tx, outcome), null,
             handler);
       } catch (IOException e) {
+        if (opts.reply() == CommitOptions.ReplyMode.AUTO) {
+          // 检查后、发送前设备断开：报告没有发出，按 auto 改为新开关联
+          LOG.debug("原关联已不可用（{}），改为新开关联回报 {}", e.getMessage(), tx);
+          reportOnNewAssociation();
+          return;
+        }
         finish(false, "same", describe(as), "在原关联上发送承诺结果失败：" + e.getMessage(), outcome);
         return;
       }

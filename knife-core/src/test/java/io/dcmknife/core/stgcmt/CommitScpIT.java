@@ -26,10 +26,18 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.UID;
+import org.dcm4che3.net.ApplicationEntity;
+import org.dcm4che3.net.Connection;
+import org.dcm4che3.net.Device;
+import org.dcm4che3.net.TransferCapability;
+import org.dcm4che3.net.service.DicomServiceRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -357,6 +365,63 @@ class CommitScpIT {
     assertThat(first.newAssociation()).isFalse();
     assertThat(scu.awaitReport(1_000)).as("不在新关联上重发").isNull();
     assertThat(scp.summary().commitReportsFailed()).isEqualTo(1);
+  }
+
+  /** 不经 StorageScp，直接在一个测试 Device 上提供 CommitService；返回端口。 */
+  int host(CommitService service) throws Exception {
+    var device = new Device("commit-host");
+    var conn = new Connection();
+    conn.setHostname("127.0.0.1");
+    conn.setPort(TestScp.freePort());
+    var ae = new ApplicationEntity("STORESCP");
+    ae.setAssociationAcceptor(true);
+    ae.addTransferCapability(new TransferCapability(null, UID.StorageCommitmentPushModel,
+        TransferCapability.Role.SCP, UID.ImplicitVRLittleEndian));
+    device.addConnection(conn);
+    device.addApplicationEntity(ae);
+    ae.addConnection(conn);
+    var registry = new DicomServiceRegistry();
+    registry.addDicomService(service);
+    device.setDimseRQHandler(registry);
+    ExecutorService executor = Executors.newCachedThreadPool();
+    ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+    device.setExecutor(executor);
+    device.setScheduledExecutor(timer);
+    device.bindConnections();
+    closeables.add(() -> {
+      device.unbindConnections();
+      executor.shutdownNow();
+      timer.shutdownNow();
+    });
+    return conn.getPort();
+  }
+
+  /** auto：检查时原关联还在，发送前设备断开（发送失败、未发出）——改为新开关联回报。 */
+  @Test
+  void autoFallsBackWhenRequesterLeavesJustBeforeSameReport() throws Exception {
+    var scu = scu("MODALITY");
+    int listen = scu.listen();
+    var service = new CommitService(commit(CommitOptions.ReplyMode.AUTO, null, listen, Duration.ZERO),
+        new CommitLookup.Memory(), events::add, new ReplyTargets(null, listen, null), "STORESCP", null, null,
+        CommitService.Timing.DEFAULT, as -> {
+          scu.releaseNow();
+          try {
+            as.waitForSocketClose();
+          } catch (java.io.IOException | InterruptedException e) {
+            throw new IllegalStateException(e);
+          }
+        });
+    int port = host(service);
+
+    assertThat(scu.request(port, "STORESCP", TestDicom.newUid(),
+        List.of(new CommitItem(UID.CTImageStorage, "1.2.3")), 10_000)).isZero();
+
+    awaitEvent("commit_report", 1);
+    assertThat(named("commit_report")).singleElement().satisfies(e -> assertThat(e.data())
+        .containsEntry("mode", "new").containsEntry("ok", true));
+    var report = scu.awaitReport(5_000);
+    assertThat(report).isNotNull();
+    assertThat(report.newAssociation()).isTrue();
   }
 
   @Test
