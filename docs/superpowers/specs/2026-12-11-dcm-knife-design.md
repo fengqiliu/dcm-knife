@@ -338,7 +338,7 @@ dcmknife-<版本>-<平台>/
 
 ## 9. 待核实的风险
 
-- **OpenCV 原生库**：Apple 芯片 Mac 和 Linux ARM64 是否有现成的库，尚未确认。如果没有，这两个平台不支持压缩图像预览（已按降级处理设计）。
+- ~~OpenCV 原生库~~：已核实。Weasis 5.1.0-dcm 构建提供 macOS x64/arm64 和 Linux aarch64 的库，已随对应 ZIP 发布；Linux aarch64 已在 arm64 模拟环境中验证压缩预览，macOS 尚未在真机上运行。
 - ~~dcm4che 的最低 Java 版本~~：已核实。5.36.0 编译目标为 Java 8，在 Java 21 上可以运行。
 - **浏览器 `--app` 窗口**：需要在各平台上验证 Chrome、Edge 的路径探测逻辑。
 
