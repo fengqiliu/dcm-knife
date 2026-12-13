@@ -1,0 +1,255 @@
+package io.dcmknife.cli.mcp;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.dcmknife.cli.CliHarness;
+import io.dcmknife.core.event.StopSignal;
+import io.dcmknife.core.scp.StorageScp;
+import io.dcmknife.core.scp.StorageScpOptions;
+import io.dcmknife.testing.TestDicom;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class GuardsTest {
+  private static final ObjectMapper M = new ObjectMapper();
+
+  @TempDir Path home;
+  @TempDir Path outside;
+  private CommandTools tools;
+  private CliHarness.Session cli;
+
+  @BeforeEach
+  void setUp() {
+    tools = new CommandTools(home, List.of(), new PrintStream(OutputStream.nullOutputStream()));
+    cli = CliHarness.withHome(home);
+  }
+
+  private static CallContext ctx() {
+    return CommandToolsTest.ctx();
+  }
+
+  private ToolResult call(String tool, String json) throws Exception {
+    return tools.call(tool, M.readTree(json), ctx());
+  }
+
+  private static String j(Path p) {
+    return CommandToolsTest.json(p);
+  }
+
+  private static void assertInvalid(ToolResult r) {
+    assertThat(r.isError()).isTrue();
+    assertThat(r.structured().at("/error/code").asText()).as(r.structured().toString())
+        .isEqualTo("INVALID_ARGUMENT");
+  }
+
+  @Test
+  void defaultRootIsHomeData() throws Exception {
+    Path inside = TestDicom.ct().write(home.resolve("data/a.dcm"));
+    assertThat(call("dump", "{\"paths\":[\"" + j(inside) + "\"]}").isError()).isFalse();
+    Path config = TestDicom.ct().write(home.resolve("config/a.dcm"));
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(config) + "\"]}"));
+  }
+
+  @Test
+  void pathOutsideRootsIsRejected() throws Exception {
+    Path file = TestDicom.ct().write(outside.resolve("a.dcm"));
+    ToolResult r = call("dump", "{\"paths\":[\"" + j(file) + "\"]}");
+    assertInvalid(r);
+    assertThat(r.structured().at("/error/message").asText()).contains("允许");
+    assertInvalid(call("gen", "{\"template\":\"builtin:CT\",\"output\":\"" + j(outside.resolve("g")) + "\"}"));
+    assertThat(Files.exists(outside.resolve("g"))).isFalse();
+    assertInvalid(call("gen", "{\"template\":\"" + j(file) + "\",\"output\":\"" + j(home.resolve("data/g")) + "\"}"));
+    assertInvalid(call("anon", "{\"paths\":[\"" + j(home.resolve("data")) + "\"],\"output\":\""
+        + j(home.resolve("data/o")) + "\",\"mapping\":\"" + j(outside.resolve("m.csv")) + "\"}"));
+  }
+
+  @Test
+  void explicitRootsReplaceTheDefault() throws Exception {
+    tools = new CommandTools(home, List.of(outside), new PrintStream(OutputStream.nullOutputStream()));
+    Path file = TestDicom.ct().write(outside.resolve("a.dcm"));
+    assertThat(call("dump", "{\"paths\":[\"" + j(file) + "\"]}").isError()).isFalse();
+    Path data = TestDicom.ct().write(home.resolve("data/a.dcm"));
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(data) + "\"]}"));
+  }
+
+  @Test
+  void dotDotEscapeIsRejected() throws Exception {
+    TestDicom.ct().write(home.resolve("config/a.dcm"));
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(home.resolve("data/../config/a.dcm")) + "\"]}"));
+    assertInvalid(call("edit", "{\"paths\":[\"" + j(home.resolve("data")) + "\"],\"set\":[\"PatientID=X\"],"
+        + "\"output\":\"" + j(home.resolve("data/x/../../config/out")) + "\"}"));
+  }
+
+  @Test
+  void symlinkOutOfRootIsRejected() throws Exception {
+    Path file = TestDicom.ct().write(outside.resolve("a.dcm"));
+    Files.createDirectories(home.resolve("data"));
+    Path link = home.resolve("data/link");
+    try {
+      Files.createSymbolicLink(link, outside);
+    } catch (Exception e) {
+      return; // 没有创建符号链接的权限（Windows 非管理员）时跳过
+    }
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(link.resolve("a.dcm")) + "\"]}"));
+  }
+
+  @Test
+  void missingOutputDirUnderRootIsAllowed() throws Exception {
+    ToolResult r = call("gen", "{\"template\":\"builtin:CT\",\"output\":\""
+        + j(home.resolve("data/new/deeper")) + "\"}");
+    assertThat(r.isError()).as(r.structured().toString()).isFalse();
+    assertThat(Files.isDirectory(home.resolve("data/new/deeper"))).isTrue();
+  }
+
+  @Test
+  void atFileArgumentIsRejected() throws Exception {
+    Files.writeString(outside.resolve("args.txt"), "x");
+    assertInvalid(call("echo", "{\"node\":\"@" + j(outside.resolve("args.txt")) + "\"}"));
+  }
+
+  @Test
+  void resumeChecksTheJobInputs() throws Exception {
+    TestDicom.ct().write(outside.resolve("in/a.dcm"));
+    var r = cli.run("store", "X@127.0.0.1:" + io.dcmknife.testing.TestScp.freePort(), outside.resolve("in").toString(),
+        "--connect-timeout", "1", "--format", "json");
+    String job = r.stdoutJson().at("/result/jobId").asText();
+    assertThat(job).isNotEmpty();
+    assertInvalid(call("store", "{\"node\":\"X@127.0.0.1:104\",\"resume\":\"" + job + "\"}"));
+  }
+
+  @Test
+  void cannotRemoveProductionNode() throws Exception {
+    cli.run("node", "add", "prod", "PACS@10.0.0.5:104", "--production");
+    ToolResult r = call("node_rm", "{\"name\":\"prod\"}");
+    assertInvalid(r);
+    assertThat(r.structured().at("/error/message").asText()).contains("命令行");
+    assertThat(cli.run("node", "list", "--format", "json").stdout()).contains("prod");
+  }
+
+  @Test
+  void cannotForceOverwriteProductionNode() throws Exception {
+    cli.run("node", "add", "prod", "PACS@10.0.0.5:104", "--production");
+    assertInvalid(call("node_add", "{\"name\":\"prod\",\"address\":\"PACS@10.0.0.9:104\",\"force\":true}"));
+    assertInvalid(call("node_add", "{\"name\":\"prod\",\"address\":\"PACS@10.0.0.9:104\",\"force\":true,"
+        + "\"production\":true}"));
+    assertInvalid(call("node_add", "{\"name\":\"PROD\",\"address\":\"PACS@10.0.0.9:104\"}"));
+    assertThat(cli.run("node", "list", "--format", "json").stdout()).contains("10.0.0.5").doesNotContain("10.0.0.9");
+  }
+
+  @Test
+  void canAddProductionNodeAndEditOrdinaryNodes() throws Exception {
+    assertThat(call("node_add", "{\"name\":\"p2\",\"address\":\"PACS@10.0.0.6:104\",\"production\":true}")
+        .isError()).isFalse();
+    assertThat(call("node_add", "{\"name\":\"t\",\"address\":\"T@10.0.0.7:104\"}").isError()).isFalse();
+    assertThat(call("node_add", "{\"name\":\"t\",\"address\":\"T@10.0.0.8:104\",\"force\":true}").isError())
+        .isFalse();
+    assertThat(call("node_rm", "{\"name\":\"t\"}").isError()).isFalse();
+  }
+
+  /** 记录确认请求并按预设回答的 elicitation。 */
+  static final class Answering implements CallContext.Elicitation {
+    final List<String> messages = new ArrayList<>();
+    final JsonNode answer;
+
+    Answering(String answer) throws Exception {
+      this.answer = M.readTree(answer);
+    }
+
+    @Override
+    public boolean supported() {
+      return true;
+    }
+
+    @Override
+    public JsonNode ask(String message, ObjectNode requestedSchema) {
+      messages.add(message);
+      assertThat(requestedSchema.at("/properties/confirm/type").asText()).isEqualTo("boolean");
+      return answer;
+    }
+  }
+
+  private StorageScp receiver() {
+    var scp = new StorageScp(new StorageScpOptions("RECV", "127.0.0.1", 0, outside.resolve("recv"), Set.of(),
+        Set.of(), Set.of(), null), e -> { }, null);
+    scp.start();
+    return scp;
+  }
+
+  private long received() throws Exception {
+    if (!Files.exists(outside.resolve("recv"))) {
+      return 0;
+    }
+    try (Stream<Path> s = Files.walk(outside.resolve("recv"))) {
+      return s.filter(p -> p.toString().endsWith(".dcm")).count();
+    }
+  }
+
+  private ToolResult storeToProduction(CallContext.Elicitation elicitation, int port) throws Exception {
+    TestDicom.ct().write(home.resolve("data/in/a.dcm"));
+    cli.run("node", "add", "prod", "RECV@127.0.0.1:" + port, "--production");
+    return tools.call("store", M.readTree("{\"node\":\"RECV@127.0.0.1:" + port + "\",\"paths\":[\""
+        + j(home.resolve("data/in")) + "\"]}"),
+        new CallContext(new StopSignal(), CallContext.Progress.NONE, elicitation));
+  }
+
+  @Test
+  void productionStoreAcceptedViaElicitation() throws Exception {
+    var scp = receiver();
+    try {
+      var ask = new Answering("{\"action\":\"accept\",\"content\":{\"confirm\":true}}");
+      ToolResult r = storeToProduction(ask, scp.port());
+      assertThat(r.isError()).as(r.structured().toString()).isFalse();
+      assertThat(ask.messages).singleElement().asString().contains("prod", "127.0.0.1:" + scp.port(), "store");
+      assertThat(received()).isEqualTo(1);
+    } finally {
+      scp.stop();
+    }
+  }
+
+  @Test
+  void productionStoreDeclinedKeepsError() throws Exception {
+    var scp = receiver();
+    try {
+      for (String answer : List.of("{\"action\":\"decline\"}", "{\"action\":\"cancel\"}",
+          "{\"action\":\"accept\",\"content\":{\"confirm\":false}}")) {
+        ToolResult r = storeToProduction(new Answering(answer), scp.port());
+        assertThat(r.isError()).isTrue();
+        assertThat(r.structured().at("/error/code").asText()).isEqualTo("CONFIRMATION_REQUIRED");
+      }
+      assertThat(received()).isZero();
+    } finally {
+      scp.stop();
+    }
+  }
+
+  @Test
+  void noElicitationSupportKeepsErrorWithHint() throws Exception {
+    var scp = receiver();
+    try {
+      ToolResult r = storeToProduction(CallContext.Elicitation.UNSUPPORTED, scp.port());
+      assertThat(r.isError()).isTrue();
+      assertThat(r.structured().at("/error/code").asText()).isEqualTo("CONFIRMATION_REQUIRED");
+      assertThat(r.structured().at("/error/message").asText()).contains("命令行", "--confirm-production prod");
+      assertThat(received()).isZero();
+    } finally {
+      scp.stop();
+    }
+  }
+
+  @Test
+  void confirmationIsNotAToolArgument() throws Exception {
+    assertInvalid(call("store", "{\"node\":\"X@127.0.0.1:104\",\"confirm_production\":\"prod\"}"));
+  }
+}

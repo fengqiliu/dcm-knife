@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import picocli.CommandLine;
 import picocli.CommandLine.Model.ArgSpec;
@@ -78,8 +79,11 @@ public class CommandTools implements McpTools {
     }
   }
 
+  private static final String CONFIRM_FLAG = "--confirm-production ";
+
   protected final Path home;
   protected final PrintStream diagnostics;
+  protected final Guards guards;
   private final Map<String, ToolSpec> specs = new LinkedHashMap<>();
   private final Map<String, ObjectNode> outputSchemas = new LinkedHashMap<>();
 
@@ -88,8 +92,14 @@ public class CommandTools implements McpTools {
    * @param diagnostics 命令的 stderr 写到这里（不返回给模型）
    */
   public CommandTools(Path home, PrintStream diagnostics) {
+    this(home, List.of(), diagnostics);
+  }
+
+  /** @param roots 文件参数允许的根目录；为空时只允许 {@code <home>/data} */
+  public CommandTools(Path home, List<Path> roots, PrintStream diagnostics) {
     this.home = home.toAbsolutePath().normalize();
     this.diagnostics = diagnostics;
+    this.guards = new Guards(this.home, roots);
     for (ToolSpec spec : allSpecs()) {
       if (!EXCLUDED.contains(spec.name())) {
         specs.put(spec.name(), spec);
@@ -118,7 +128,58 @@ public class CommandTools implements McpTools {
     } catch (InvalidArgument e) {
       return result(failure(spec.command(), e.getMessage()));
     }
-    return result(execute(argv, ctx.stop()));
+    Optional<String> denied = guards.check(spec, arguments);
+    if (denied.isPresent()) {
+      return result(failure(spec.command(), denied.get()));
+    }
+    ObjectNode envelope = execute(argv, ctx.stop());
+    if ("CONFIRMATION_REQUIRED".equals(envelope.at("/error/code").asText())) {
+      envelope = confirmProduction(spec, arguments, argv, envelope, ctx);
+    }
+    return result(envelope);
+  }
+
+  /**
+   * 命令因生产节点要求确认时：客户端支持 elicitation 则向人发出确认请求，接受后加上
+   * {@code --confirm-production <节点名>} 重新执行一次；否则返回原错误（不支持时补充说明）。
+   */
+  private ObjectNode confirmProduction(ToolSpec spec, JsonNode arguments, List<String> argv, ObjectNode envelope,
+      CallContext ctx) {
+    ObjectNode error = (ObjectNode) envelope.get("error");
+    String message = error.path("message").asText();
+    int at = message.lastIndexOf(CONFIRM_FLAG);
+    if (at < 0) {
+      return envelope;
+    }
+    String node = message.substring(at + CONFIRM_FLAG.length()).strip();
+    if (!ctx.elicitation().supported()) {
+      error.put("message", message + "。当前 MCP 客户端不支持确认请求：向生产节点发送需要由人在命令行中执行，并加上 "
+          + CONFIRM_FLAG + node);
+      return envelope;
+    }
+    String question = "dcmknife 请求向生产节点 " + node + address(node) + " 执行 " + String.join(" ", spec.path())
+        + "，参数：" + arguments + "。确认执行吗？";
+    ObjectNode schema = JsonRpc.NODES.objectNode().put("type", "object");
+    schema.putObject("properties").putObject("confirm").put("type", "boolean")
+        .put("title", "确认向生产节点 " + node + " 执行")
+        .put("description", "选择确认后，本次操作会以 --confirm-production " + node + " 执行一次");
+    schema.putArray("required").add("confirm");
+    JsonNode answer = ctx.elicitation().ask(question, schema);
+    if (!"accept".equals(answer.path("action").asText()) || !answer.at("/content/confirm").asBoolean(false)) {
+      return envelope;
+    }
+    List<String> confirmed = new ArrayList<>(argv);
+    confirmed.add(spec.path().size(), "--confirm-production=" + node);
+    return execute(confirmed, ctx.stop());
+  }
+
+  private String address(String name) {
+    try {
+      return new io.dcmknife.core.config.NodeStore(io.dcmknife.core.config.AppPaths.resolve(home, null)).find(name)
+          .map(n -> "（" + n.aet() + "@" + n.host() + ":" + n.port() + "）").orElse("");
+    } catch (RuntimeException e) {
+      return "";
+    }
   }
 
   /** 由命令外层结构得到工具结果：{@code ok:false} 时 isError 为真。 */
