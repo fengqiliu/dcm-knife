@@ -297,6 +297,27 @@ class QrScpIT {
     }
   }
 
+  /** 索引后文件被改写成另一种传输语法：按发送时文件实际的传输语法选择表示上下文，而不是索引中记录的。 */
+  @Test
+  void getUsesTransferSyntaxOfTheFileAtSendTime() throws Exception {
+    var jpegThenNative = TestDicom.ct().patient("ZHANG^SAN", "P1").study(STUDY).series(SERIES).sop(SERIES + ".4");
+    TestDicom.writeEncapsulated(dir.resolve("4.dcm"), jpegThenNative.attributes(),
+        org.dcm4che3.data.UID.JPEGBaseline8Bit, new byte[] {1, 2, 3, 4});
+    start();
+    // 索引中 4 是 JPEG、2 是显式小端；之后 4 改写为显式小端，2 改写为 JPEG（对方只接受了显式小端）
+    jpegThenNative.write(dir.resolve("4.dcm"));
+    TestDicom.writeEncapsulated(dir.resolve("2.dcm"), TestDicom.read(dir.resolve("2.dcm")),
+        org.dcm4che3.data.UID.JPEGBaseline8Bit, new byte[] {1, 2, 3, 4});
+
+    Path out = home.resolve("out");
+    try (var c = connector()) {
+      var r = new RetrieveService().get(c, study(qrNode(), null, out), e -> { });
+      assertThat(r.completed()).isEqualTo(3);
+      assertThat(r.failed()).isEqualTo(1);
+      assertThat(r.failedSopInstanceUids()).containsExactly(SERIES + ".2");
+    }
+  }
+
   @Test
   void missingFileCountsAsFailedSubOperation() throws Exception {
     start();
