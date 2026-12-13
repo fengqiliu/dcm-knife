@@ -45,9 +45,13 @@ class CommitScpIT {
   }
 
   StorageScp create(CommitOptions commit) {
+    return create(commit, CommitService.Timing.DEFAULT);
+  }
+
+  StorageScp create(CommitOptions commit, CommitService.Timing timing) {
     var opts = new StorageScpOptions("STORESCP", "127.0.0.1", TestScp.freePort(), t.resolve("recv"), Set.of(),
         Set.of(), Set.of(), null, commit);
-    scp = new StorageScp(opts, events::add, new DiagnosisStore(paths()), null, new NodeStore(paths()));
+    scp = new StorageScp(opts, events::add, new DiagnosisStore(paths()), null, new NodeStore(paths()), timing);
     return scp;
   }
 
@@ -304,27 +308,21 @@ class CommitScpIT {
   void stopWaitsForPendingReportThenRecordsFailure() throws Exception {
     // 只接受 TCP、从不回应关联请求的目标：回报卡在建立关联上，停止时到限即记为失败
     try (var blackhole = new ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())) {
-      Duration saved = CommitService.stopExtra;
-      CommitService.stopExtra = Duration.ofMillis(500);
-      try {
-        start(commit(CommitOptions.ReplyMode.NEW, "MODALITY@127.0.0.1:" + blackhole.getLocalPort(), null,
-            Duration.ofSeconds(1)));
-        scu("MODALITY").request(scp.port(), "STORESCP", TestDicom.newUid(), sendImages(1), 0);
-        awaitEvent("commit_request", 1);
+      create(commit(CommitOptions.ReplyMode.NEW, "MODALITY@127.0.0.1:" + blackhole.getLocalPort(), null,
+          Duration.ofSeconds(1)), new CommitService.Timing(Duration.ofMillis(500))).start();
+      scu("MODALITY").request(scp.port(), "STORESCP", TestDicom.newUid(), sendImages(1), 0);
+      awaitEvent("commit_request", 1);
 
-        long t0 = System.nanoTime();
-        scp.stop();
-        long ms = (System.nanoTime() - t0) / 1_000_000;
-        scp = null;
+      long t0 = System.nanoTime();
+      scp.stop();
+      long ms = (System.nanoTime() - t0) / 1_000_000;
+      scp = null;
 
-        assertThat(ms).isLessThan(1_000 + 500 + 3_000 + 1_000);
-        assertThat(named("commit_report")).singleElement().satisfies(e -> {
-          assertThat(e.data()).containsEntry("ok", false);
-          assertThat((String) e.data().get("diagnosis")).contains("服务停止前未能发出回报");
-        });
-      } finally {
-        CommitService.stopExtra = saved;
-      }
+      assertThat(ms).isLessThan(1_000 + 500 + 3_000 + 1_000);
+      assertThat(named("commit_report")).singleElement().satisfies(e -> {
+        assertThat(e.data()).containsEntry("ok", false);
+        assertThat((String) e.data().get("diagnosis")).contains("服务停止前未能发出回报");
+      });
     }
   }
 

@@ -41,8 +41,15 @@ public final class CommitService extends AbstractDicomService {
   private static final Logger LOG = LoggerFactory.getLogger(CommitService.class);
   /** Storage Commitment Push Model 的固定 SOP 实例 UID。 */
   public static final String INSTANCE_UID = UID.StorageCommitmentPushModelInstance;
-  /** 停止时在 {@code --commit-delay} 之外再等的时间；测试中可以调小。 */
-  static volatile Duration stopExtra = Duration.ofSeconds(15);
+
+  /**
+   * 时限。
+   *
+   * @param stopExtra 停止时在 {@code --commit-delay} 之外再等回报的时间
+   */
+  public record Timing(Duration stopExtra) {
+    public static final Timing DEFAULT = new Timing(Duration.ofSeconds(15));
+  }
 
   private final CommitOptions opts;
   private final CommitLookup lookup;
@@ -51,6 +58,7 @@ public final class CommitService extends AbstractDicomService {
   private final String localAet;
   private final DiagnosisStore store;
   private final Consumer<AssociationReport> outbound;
+  private final Timing timing;
   private final AtomicInteger requests = new AtomicInteger();
   private final AtomicInteger reportsFailed = new AtomicInteger();
   private final Set<Job> pending = ConcurrentHashMap.newKeySet();
@@ -63,7 +71,14 @@ public final class CommitService extends AbstractDicomService {
    */
   public CommitService(CommitOptions opts, CommitLookup lookup, EventSink events, ReplyTargets targets,
       String localAet, DiagnosisStore store, Consumer<AssociationReport> outbound) {
+    this(opts, lookup, events, targets, localAet, store, outbound, Timing.DEFAULT);
+  }
+
+  /** @param timing 时限，null 为 {@link Timing#DEFAULT} */
+  public CommitService(CommitOptions opts, CommitLookup lookup, EventSink events, ReplyTargets targets,
+      String localAet, DiagnosisStore store, Consumer<AssociationReport> outbound, Timing timing) {
     super(UID.StorageCommitmentPushModel);
+    this.timing = timing == null ? Timing.DEFAULT : timing;
     this.opts = opts;
     this.lookup = lookup;
     this.events = events == null ? EventSink.NOOP : events;
@@ -73,9 +88,9 @@ public final class CommitService extends AbstractDicomService {
     this.outbound = outbound == null ? r -> {} : outbound;
   }
 
-  /** 停止时等待回报的上限：{@code --commit-delay} 加 15 秒。 */
+  /** 停止时等待回报的上限：{@code --commit-delay} 加 {@link Timing#stopExtra()}（默认 15 秒）。 */
   public Duration stopGrace() {
-    return opts.delay().plus(stopExtra);
+    return opts.delay().plus(timing.stopExtra());
   }
 
   public boolean hasPending() {

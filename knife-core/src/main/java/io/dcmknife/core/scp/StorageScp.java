@@ -52,6 +52,16 @@ public final class StorageScp extends ScpBase {
    */
   public StorageScp(StorageScpOptions opts, EventSink events, DiagnosisStore store, QrIndex index,
       NodeStore nodes) {
+    this(opts, events, store, index, nodes, CommitService.Timing.DEFAULT);
+  }
+
+  /**
+   * @param index 收图后同步写入的 QR 索引，null 表示不写
+   * @param nodes 存储承诺新开关联回报时查找目标的节点表，null 表示不查
+   * @param commitTiming 存储承诺的时限（测试中调小），null 为默认
+   */
+  public StorageScp(StorageScpOptions opts, EventSink events, DiagnosisStore store, QrIndex index,
+      NodeStore nodes, CommitService.Timing commitTiming) {
     super("dcmknife-storescp", opts.aet(), opts.bindHost(), opts.port(), opts.acceptCallingAets(), events, store);
     this.opts = opts;
     this.index = index;
@@ -72,7 +82,7 @@ public final class StorageScp extends ScpBase {
       CommitLookup lookup = index == null ? received : CommitLookup.index(index, opts.dir());
       commit = new CommitService(opts.commit(), lookup, events,
           new ReplyTargets(opts.commit().replyTo(), opts.commit().replyPort(), nodes), opts.aet(), store,
-          this::onOutboundReport);
+          this::onOutboundReport, commitTiming);
       registry.addDicomService(commit);
     } else {
       commit = null;
