@@ -6,6 +6,9 @@ import io.dcmknife.cli.KnifeCommand;
 import io.dcmknife.cli.Runner;
 import io.dcmknife.cli.commands.RetrieveSupport.RetrieveView;
 import io.dcmknife.cli.text.RetrieveTextView;
+import io.dcmknife.core.config.NodeStore;
+import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.net.ScuConnector;
 import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.scu.Level;
@@ -59,7 +62,7 @@ public final class MoveCommand implements Callable<Integer> {
     var node = network.resolve(ctx, target);
     network.callingAet(ctx); // 提前校验 --calling-ae
     try (ScuConnector connector = network.connector(ctx)) {
-      var r = new RetrieveService().move(connector,
+      var r = new RetrieveService(EventSink.NOOP, StopSignal.NEVER, new NodeStore(ctx.paths()).list()).move(connector,
           new RetrieveRequest(node, level, parsed, dest, null, confirmProduction, List.of()));
       var view = new RetrieveView("move", level.name(), dest, null, r.completed(), r.failed(), r.warning(),
           r.remaining(), r.finalStatus(), r.failedSopInstanceUids(), null);

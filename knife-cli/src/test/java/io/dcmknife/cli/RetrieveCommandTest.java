@@ -201,6 +201,21 @@ class RetrieveCommandTest {
   }
 
   @Test
+  void moveViaAliasAtProductionAddressNeedsConfirmation() {
+    String node = startPacs(files(1), true);
+    var h = CliHarness.withHome(t.resolve("home"));
+    h.run("node", "add", "prod", node, "--production");
+    h.run("node", "add", "alias", node);
+    var denied = h.run("move", "alias", "--dest", "DEST", "--level", "STUDY", "-k", "StudyInstanceUID=1.2.3.4",
+        "--format", "json");
+    assertThat(denied.exitCode()).isEqualTo(3);
+    assertThat(denied.stdoutJson().at("/error/message").asText()).endsWith("--confirm-production prod");
+    var ok = h.run("move", "alias", "--dest", "DEST", "--level", "STUDY", "-k", "StudyInstanceUID=1.2.3.4",
+        "--confirm-production", "prod", "--format", "json");
+    assertThat(ok.exitCode()).isZero();
+  }
+
+  @Test
   void argumentErrorsExit2() {
     var noLevel = CliHarness.run("move", "PACS@127.0.0.1:104", "--dest", "DEST", "--format", "json");
     assertThat(noLevel.exitCode()).isEqualTo(2);

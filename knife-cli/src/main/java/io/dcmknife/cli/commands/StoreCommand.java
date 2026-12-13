@@ -7,6 +7,7 @@ import io.dcmknife.cli.Runner;
 import io.dcmknife.cli.output.Format;
 import io.dcmknife.cli.text.StoreTextView;
 import io.dcmknife.core.config.Node;
+import io.dcmknife.core.config.NodeStore;
 import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.result.ErrorCode;
@@ -66,7 +67,8 @@ public final class StoreCommand implements Callable<Integer> {
     }
     Node node = network.resolve(ctx, target);
     network.callingAet(ctx); // 提前校验 --calling-ae
-    var service = new StoreService(ctx.paths(), () -> network.connector(ctx));
+    var service = new StoreService(ctx.paths(), () -> network.connector(ctx),
+        new NodeStore(ctx.paths()).list());
     EventSink sink = ctx.format() == Format.TEXT
         ? StoreTextView.eventPrinter(ctx.output().out()) : ctx.events();
     StoreResult r = service.run(new StoreRequest(node, inputs, parallel, resume, confirmProduction), sink);

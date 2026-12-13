@@ -57,10 +57,17 @@ public class StoreService {
 
   private final AppPaths paths;
   private final ScuConnectorFactory connectors;
+  private final List<Node> knownNodes;
 
   public StoreService(AppPaths paths, ScuConnectorFactory connectors) {
+    this(paths, connectors, List.of());
+  }
+
+  /** @param knownNodes 节点配置；目标地址与其中某个生产节点相同时按该生产节点要求确认 */
+  public StoreService(AppPaths paths, ScuConnectorFactory connectors, List<Node> knownNodes) {
     this.paths = paths;
     this.connectors = connectors;
+    this.knownNodes = List.copyOf(knownNodes);
   }
 
   public StoreResult run(StoreRequest req, EventSink events) {
@@ -89,7 +96,7 @@ public class StoreService {
         inputs = req.inputs();
         job = null;
       }
-      ProductionGuard.check(node, req.confirmProduction());
+      ProductionGuard.check(node, knownNodes, req.confirmProduction());
 
       StoreScanner.ScanResult scan = StoreScanner.scan(inputs, events, stop);
       if (job == null) {

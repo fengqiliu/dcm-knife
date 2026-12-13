@@ -1,5 +1,6 @@
 package io.dcmknife.core.scu;
 
+import io.dcmknife.core.config.Node;
 import io.dcmknife.core.config.ProductionGuard;
 import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.StatusExplainer;
@@ -43,14 +44,21 @@ import org.dcm4che3.net.service.BasicCStoreSCP;
 public class RetrieveService {
   private final EventSink progress;
   private final StopSignal stop;
+  private final List<Node> knownNodes;
 
   public RetrieveService() {
     this(EventSink.NOOP, StopSignal.NEVER);
   }
 
   public RetrieveService(EventSink progress, StopSignal stop) {
+    this(progress, stop, List.of());
+  }
+
+  /** @param knownNodes 节点配置；move 的目标地址与其中某个生产节点相同时按该生产节点要求确认 */
+  public RetrieveService(EventSink progress, StopSignal stop, List<Node> knownNodes) {
     this.progress = progress;
     this.stop = stop;
+    this.knownNodes = List.copyOf(knownNodes);
   }
 
   private static final Pattern UID_FORMAT = Pattern.compile("[0-9]+(\\.[0-9]+)*");
@@ -90,7 +98,7 @@ public class RetrieveService {
     if (dest == null || dest.isBlank() || dest.length() > 16 || dest.indexOf('\\') >= 0) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--dest 必须是 1–16 个字符的 AE Title，且不含反斜杠");
     }
-    ProductionGuard.check(req.node(), req.confirmProduction());
+    ProductionGuard.check(req.node(), knownNodes, req.confirmProduction());
 
     var rq = new AAssociateRQ();
     rq.addPresentationContext(new PresentationContext(1, cuid, UID.ExplicitVRLittleEndian,
