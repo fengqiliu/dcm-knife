@@ -13,7 +13,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -25,7 +29,7 @@ import org.dcm4che3.data.VR;
 import org.dcm4che3.net.Association;
 import org.dcm4che3.net.Commands;
 import org.dcm4che3.net.Dimse;
-import org.dcm4che3.net.DimseRSP;
+import org.dcm4che3.net.DimseRSPHandler;
 import org.dcm4che3.net.Status;
 import org.dcm4che3.net.pdu.PresentationContext;
 import org.dcm4che3.net.service.AbstractDicomService;
@@ -46,9 +50,10 @@ public final class CommitService extends AbstractDicomService {
    * 时限。
    *
    * @param stopExtra 停止时在 {@code --commit-delay} 之外再等回报的时间
+   * @param reportResponse 在原关联上发出 N-EVENT-REPORT 后等待设备应答的时间
    */
-  public record Timing(Duration stopExtra) {
-    public static final Timing DEFAULT = new Timing(Duration.ofSeconds(15));
+  public record Timing(Duration stopExtra, Duration reportResponse) {
+    public static final Timing DEFAULT = new Timing(Duration.ofSeconds(15), Duration.ofSeconds(30));
   }
 
   private final CommitOptions opts;
@@ -202,19 +207,42 @@ public final class CommitService extends AbstractDicomService {
         return;
       }
       int eventType = outcome.failed().isEmpty() ? 1 : 2;
+      CompletableFuture<Integer> status = new CompletableFuture<>();
+      DimseRSPHandler handler = new DimseRSPHandler(as.nextMessageID()) {
+        @Override
+        public void onDimseRSP(Association a, Attributes cmd, Attributes data) {
+          super.onDimseRSP(a, cmd, data);
+          status.complete(cmd.getInt(Tag.Status, -1));
+        }
+
+        @Override
+        public void onClose(Association a) {
+          super.onClose(a);
+          status.completeExceptionally(new IOException("设备在应答前断开了关联"));
+        }
+      };
       try {
-        DimseRSP rsp = as.neventReport(UID.StorageCommitmentPushModel, INSTANCE_UID, eventType,
-            eventInfo(tx, outcome), null);
-        rsp.next();
-        int st = rsp.getCommand().getInt(Tag.Status, -1);
+        as.neventReport(UID.StorageCommitmentPushModel, INSTANCE_UID, eventType, eventInfo(tx, outcome), null,
+            handler);
+      } catch (IOException e) {
+        finish(false, "same", describe(as), "在原关联上发送承诺结果失败：" + e.getMessage(), outcome);
+        return;
+      }
+      // 已发出：超时或断开都只记失败，不再新开关联重发（设备可能已经收到）
+      Duration limit = timing.reportResponse();
+      try {
+        int st = status.get(limit.toMillis(), TimeUnit.MILLISECONDS);
         if (st == Status.Success) {
           finish(true, "same", describe(as), null, outcome);
         } else {
           finish(false, "same", describe(as), "设备对 N-EVENT-REPORT 回了状态 " + hex(st)
               + "，没有接受承诺结果；请检查设备的存储承诺设置", outcome);
         }
-      } catch (IOException e) {
-        finish(false, "same", describe(as), "在原关联上发送承诺结果失败：" + e.getMessage(), outcome);
+      } catch (TimeoutException e) {
+        finish(false, "same", describe(as), "设备没有应答 N-EVENT-REPORT（" + seconds(limit)
+            + "）；设备可能不支持在原关联上接收承诺结果，可改用 --commit-reply new", outcome);
+      } catch (ExecutionException e) {
+        finish(false, "same", describe(as), "在原关联上发送承诺结果失败：" + e.getCause().getMessage(), outcome);
       }
     }
 
@@ -326,6 +354,10 @@ public final class CommitService extends AbstractDicomService {
     Socket s = as.getSocket();
     String host = s == null || s.getInetAddress() == null ? "?" : s.getInetAddress().getHostAddress();
     return as.getRemoteAET() + "@" + host + ":" + (s == null ? "?" : s.getPort());
+  }
+
+  private static String seconds(Duration d) {
+    return d.toMillis() % 1000 == 0 ? d.toSeconds() + " 秒" : d.toMillis() + " 毫秒";
   }
 
   static String hex(int status) {

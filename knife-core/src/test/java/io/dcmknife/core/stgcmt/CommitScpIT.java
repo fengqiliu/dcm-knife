@@ -309,7 +309,7 @@ class CommitScpIT {
     // 只接受 TCP、从不回应关联请求的目标：回报卡在建立关联上，停止时到限即记为失败
     try (var blackhole = new ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())) {
       create(commit(CommitOptions.ReplyMode.NEW, "MODALITY@127.0.0.1:" + blackhole.getLocalPort(), null,
-          Duration.ofSeconds(1)), new CommitService.Timing(Duration.ofMillis(500))).start();
+          Duration.ofSeconds(1)), new CommitService.Timing(Duration.ofMillis(500), Duration.ofSeconds(30))).start();
       scu("MODALITY").request(scp.port(), "STORESCP", TestDicom.newUid(), sendImages(1), 0);
       awaitEvent("commit_request", 1);
 
@@ -324,6 +324,39 @@ class CommitScpIT {
         assertThat((String) e.data().get("diagnosis")).contains("服务停止前未能发出回报");
       });
     }
+  }
+
+  /** 设备在原关联上不应答 N-EVENT-REPORT：到时限记失败；auto 下也不再新开关联重发（设备可能已经收到）。 */
+  @Test
+  void sameAssociationReportTimesOut() throws Exception {
+    var scu = scu("MODALITY").ignoreReports();
+    int listen = scu.listen();
+    create(commit(CommitOptions.ReplyMode.AUTO, null, listen, Duration.ZERO),
+        new CommitService.Timing(Duration.ofSeconds(15), Duration.ofSeconds(1))).start();
+    List<CommitItem> items = sendImages(1);
+
+    var request = CompletableFuture.supplyAsync(() -> {
+      try {
+        return scu.request(scp.port(), "STORESCP", TestDicom.newUid(), items, 6_000);
+      } catch (Exception e) {
+        throw new IllegalStateException(e);
+      }
+    });
+    long t0 = System.nanoTime();
+    awaitEvent("commit_report", 1);
+    long ms = (System.nanoTime() - t0) / 1_000_000;
+
+    assertThat(named("commit_report")).singleElement().satisfies(e -> {
+      assertThat(e.data()).containsEntry("ok", false).containsEntry("mode", "same");
+      assertThat((String) e.data().get("diagnosis")).contains("设备没有应答 N-EVENT-REPORT（1 秒）");
+    });
+    assertThat(ms).as("按时限结束，而不是等设备断开").isLessThan(4_000);
+    assertThat(request.get(15, TimeUnit.SECONDS)).isZero();
+    var first = scu.awaitReport(1_000);
+    assertThat(first).isNotNull();
+    assertThat(first.newAssociation()).isFalse();
+    assertThat(scu.awaitReport(1_000)).as("不在新关联上重发").isNull();
+    assertThat(scp.summary().commitReportsFailed()).isEqualTo(1);
   }
 
   @Test

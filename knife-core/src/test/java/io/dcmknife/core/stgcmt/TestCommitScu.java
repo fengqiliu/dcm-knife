@@ -52,6 +52,8 @@ public final class TestCommitScu implements AutoCloseable {
   private final ExecutorService executor = Executors.newCachedThreadPool();
   private final ScheduledExecutorService scheduled = Executors.newSingleThreadScheduledExecutor();
   private final BlockingQueue<Report> reports = new LinkedBlockingQueue<>();
+  /** false 时收到 N-EVENT-REPORT 不回响应（模拟不应答的设备）。 */
+  private volatile boolean answerReports = true;
 
   public TestCommitScu(String aet) {
     ae = new ApplicationEntity(aet);
@@ -73,12 +75,20 @@ public final class TestCommitScu implements AutoCloseable {
         boolean inbound = !as.isRequestor();
         reports.add(new Report(cmd.getInt(Tag.EventTypeID, 0), data == null ? new Attributes() : data, inbound,
             as.getRemoteAET()));
-        as.tryWriteDimseRSP(pc, Commands.mkNEventReportRSP(cmd, Status.Success));
+        if (answerReports) {
+          as.tryWriteDimseRSP(pc, Commands.mkNEventReportRSP(cmd, Status.Success));
+        }
       }
     });
     device.setDimseRQHandler(registry);
     device.setExecutor(executor);
     device.setScheduledExecutor(scheduled);
+  }
+
+  /** 之后收到的 N-EVENT-REPORT 一律不回响应；{@link #request} 也不再因收到报告提前释放，保持到 holdMs。 */
+  public TestCommitScu ignoreReports() {
+    answerReports = false;
+    return this;
   }
 
   /** 监听本机空闲端口，接收对方新开关联发来的报告；返回端口。 */
@@ -129,7 +139,7 @@ public final class TestCommitScu implements AutoCloseable {
       rsp.next();
       int status = rsp.getCommand().getInt(Tag.Status, -1);
       long deadline = System.currentTimeMillis() + holdMs;
-      while (System.currentTimeMillis() < deadline && reports.isEmpty()) {
+      while (System.currentTimeMillis() < deadline && (reports.isEmpty() || !answerReports)) {
         Thread.sleep(20);
       }
       return status;
