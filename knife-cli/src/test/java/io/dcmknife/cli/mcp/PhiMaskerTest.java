@@ -137,4 +137,21 @@ class PhiMaskerTest {
     assertThat(event.path("sopInstanceUid").asText()).isEqualTo("1.2.3");
     assertThat(PhiMasker.mask(event)).as("已遮蔽的结构再次处理不算改动").isFalse();
   }
+
+  @Test
+  void receivedFilePathsHidePatientIdDirectory() throws Exception {
+    ObjectNode event = (ObjectNode) M.readTree("{\"event\":\"file_stored\",\"patientId\":\"P9\","
+        + "\"path\":\"D:\\\\recv\\\\P9\\\\1.2\\\\1.2.3\\\\1.2.3.4.dcm\",\"sopInstanceUid\":\"1.2.3.4\"}");
+    assertThat(PhiMasker.mask(event)).isTrue();
+    assertThat(event.path("path").asText()).isEqualTo("D:\\recv\\***\\1.2\\1.2.3\\1.2.3.4.dcm");
+
+    ObjectNode envelope = (ObjectNode) M.readTree("{\"ok\":true,\"command\":\"get\",\"result\":{"
+        + "\"operation\":\"get\",\"level\":\"STUDY\",\"completed\":1,\"failed\":0,\"warning\":0,"
+        + "\"remaining\":0,\"failedSopInstanceUids\":[],\"outputDir\":\"/data/retrieved\","
+        + "\"storedFiles\":[\"/data/retrieved/PID 7/1.2/1.2.3/1.2.3.4.dcm\"]}}");
+    assertThat(PhiMasker.mask(envelope)).isTrue();
+    assertThat(envelope.at("/result/storedFiles/0").asText()).isEqualTo("/data/retrieved/***/1.2/1.2.3/1.2.3.4.dcm");
+    assertThat(envelope.at("/result/outputDir").asText()).isEqualTo("/data/retrieved");
+    assertThat(PhiMasker.mask(envelope)).as("已遮蔽的路径再次处理不算改动").isFalse();
+  }
 }

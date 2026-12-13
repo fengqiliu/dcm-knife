@@ -26,9 +26,11 @@ import org.dcm4che3.data.VR;
  *       {@code ***}，数组和嵌套对象逐项替换。
  *   <li>字符集诊断字段（含 {@code rawHex}、{@code decodings}）：被遮蔽的字段只保留结论（{@code validIn} 等），
  *       {@code rawHex} 换成 {@code ***（N 字节）}，各候选解码文本换成 {@code ***}。字段仍在，结果仍符合 schema。
+ *   <li>收到的影像路径（{@code file_stored} 事件的 {@code path}、get 结果的 {@code storedFiles}）：收图目录按
+ *       {@code <根>/<患者ID>/<检查UID>/<序列UID>/<实例UID>.dcm} 存放，患者 ID 这一级目录名替换为 {@code ***}。
  * </ul>
  *
- * <p>文件路径、私有 tag 和自由文本中的身份信息不在遮蔽范围内。
+ * <p>其他文件路径、私有 tag 和自由文本中的身份信息不在遮蔽范围内。
  */
 final class PhiMasker {
   static final String MASK = "***";
@@ -97,6 +99,19 @@ final class PhiMasker {
       if (obj.has("rawHex") && obj.path("decodings").isObject() && sensitive(obj)) {
         changed |= maskCharsetField(obj);
       }
+      if ("file_stored".equals(obj.path("event").asText()) && obj.path("path").isTextual()) {
+        changed |= maskReceivedPath(obj, "path");
+      }
+      if (obj.path("storedFiles") instanceof ArrayNode stored) {
+        for (int i = 0; i < stored.size(); i++) {
+          String before = stored.get(i).asText();
+          String after = maskPatientSegment(before);
+          if (!after.equals(before)) {
+            stored.set(i, TextNode.valueOf(after));
+            changed = true;
+          }
+        }
+      }
       List<Map.Entry<String, JsonNode>> fields = new ArrayList<>();
       obj.fields().forEachRemaining(fields::add);
       for (Map.Entry<String, JsonNode> f : fields) {
@@ -112,6 +127,42 @@ final class PhiMasker {
       }
     }
     return changed;
+  }
+
+  private static boolean maskReceivedPath(ObjectNode obj, String name) {
+    String before = obj.path(name).asText();
+    String after = maskPatientSegment(before);
+    if (after.equals(before)) {
+      return false;
+    }
+    obj.put(name, after);
+    return true;
+  }
+
+  /** 把收图路径倒数第四级（患者 ID 目录）替换为 ***；层级不够时原样返回。两种分隔符都识别。 */
+  static String maskPatientSegment(String path) {
+    int end = path.length();
+    for (int level = 0; level < 3; level++) {
+      end = lastSeparator(path, end - 1);
+      if (end < 0) {
+        return path;
+      }
+    }
+    int start = lastSeparator(path, end - 1);
+    if (start < 0) {
+      return path;
+    }
+    return path.substring(0, start + 1) + MASK + path.substring(end);
+  }
+
+  private static int lastSeparator(String s, int from) {
+    for (int i = from; i >= 0; i--) {
+      char c = s.charAt(i);
+      if (c == '/' || c == '\\') {
+        return i;
+      }
+    }
+    return -1;
   }
 
   /** 序列条目中全部 dump 元素的值替换为 ***，元素结构（tag、vr、length）保留。 */

@@ -88,8 +88,8 @@ public final class McpCommand implements Callable<Integer> {
         allowPhi
             ? "患者信息遮蔽：已关闭（--allow-phi），结果中含真实的患者身份信息。"
             : "患者信息遮蔽：已开启。所有 PN 字段（姓名）和患者 ID、出生日期、地址等替换为 ***，字符集诊断只保留结论"
-                + "（validIn、suggested、verdict），不返回原始字节和解码文本；UID、检查日期等保留。文件路径、私有 tag"
-                + " 和自由文本中的身份信息不在遮蔽范围内。被遮蔽的结果在 _meta 中带 dcmknife/masked。",
+                + "（validIn、suggested、verdict），不返回原始字节和解码文本；UID、检查日期等保留。收到的影像路径中按患者 ID"
+                + " 分的目录名替换为 ***；其他文件路径、私有 tag 和自由文本中的身份信息不在遮蔽范围内。被遮蔽的结果在 _meta 中带 dcmknife/masked。",
         "生产节点：工具参数中没有 --confirm-production。向生产节点（或与其主机和端口相同的临时地址、别名）执行"
             + " store、move 时，会向人发出确认请求；客户端不支持确认时返回 CONFIRMATION_REQUIRED，需要由人在命令行执行。"
             + "生产节点不能通过本服务删除或覆盖。",

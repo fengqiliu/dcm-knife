@@ -98,12 +98,14 @@ class BackgroundServicesTest {
     JsonNode status = awaitEvents("scp_store_status", "file_stored", 2);
     assertThat(status.path("running").asBoolean()).isTrue();
     assertThat(status.path("truncated").asBoolean()).isFalse();
-    // 收图路径按患者 ID 分目录：路径不在遮蔽范围内（已知局限），只检查 patientId 字段
+    // 收图路径按患者 ID 分目录：该级目录名同样遮蔽
     status.path("events").forEach(e -> {
       if (e.path("event").asText().equals("file_stored")) {
         assertThat(e.path("patientId").asText()).isEqualTo("***");
+        assertThat(e.path("path").asText()).doesNotContain("PID-1").contains("***");
       }
     });
+    assertThat(status.toString()).doesNotContain("PID-1");
 
     ToolResult stopped = call("scp_store_stop", "{}");
     assertThat(stopped.isError()).as(stopped.structured().toString()).isFalse();
