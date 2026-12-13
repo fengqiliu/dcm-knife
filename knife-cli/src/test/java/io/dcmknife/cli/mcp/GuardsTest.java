@@ -18,8 +18,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class GuardsTest {
@@ -112,12 +115,71 @@ class GuardsTest {
     Path file = TestDicom.ct().write(outside.resolve("a.dcm"));
     Files.createDirectories(home.resolve("data"));
     Path link = home.resolve("data/link");
-    try {
-      Files.createSymbolicLink(link, outside);
-    } catch (Exception e) {
-      return; // 没有创建符号链接的权限（Windows 非管理员）时跳过
-    }
+    symlink(link, outside);
     assertInvalid(call("dump", "{\"paths\":[\"" + j(link.resolve("a.dcm")) + "\"]}"));
+  }
+
+  /** 创建符号链接；没有权限（Windows 非管理员）时跳过测试。 */
+  private static void symlink(Path link, Path target) {
+    try {
+      Files.createSymbolicLink(link, target);
+    } catch (Exception e) {
+      Assumptions.abort("不能创建符号链接：" + e);
+    }
+  }
+
+  /**
+   * POSIX 上 {@code link/..} 先解析链接再取上级，与文本规范化的结果不同。Windows 打开路径前按文本去掉 ..，
+   * 文本检查与系统一致，所以只在其他平台上运行（CI 的 Linux 和 macOS）。
+   */
+  @Test
+  @DisabledOnOs(OS.WINDOWS)
+  void dotDotAfterSymlinkIsResolvedLikeTheOs() throws Exception {
+    Path file = TestDicom.ct().write(outside.resolve("a.dcm"));
+    Files.createDirectories(outside.resolve("deep"));
+    Files.createDirectories(home.resolve("data"));
+    symlink(home.resolve("data/link"), outside.resolve("deep"));
+    Path escape = Path.of(home.resolve("data/link") + "/../a.dcm");
+    assertThat(Files.readAllBytes(escape)).isEqualTo(Files.readAllBytes(file)); // 系统确实解析到了 outside
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(escape) + "\"]}"));
+    assertInvalid(call("gen", "{\"template\":\"builtin:CT\",\"output\":\""
+        + j(Path.of(home.resolve("data/link") + "/../g")) + "\"}"));
+    assertThat(Files.exists(outside.resolve("g"))).isFalse();
+  }
+
+  /** 悬空的符号链接不能当作普通的不存在路径放行：写入它会在链接目标处（根外）创建文件。 */
+  @Test
+  void danglingSymlinkIsRejected() throws Exception {
+    Files.createDirectories(home.resolve("data"));
+    symlink(home.resolve("data/dangling"), outside.resolve("missing"));
+    assertInvalid(call("gen", "{\"template\":\"builtin:CT\",\"output\":\""
+        + j(home.resolve("data/dangling")) + "\"}"));
+    assertInvalid(call("gen", "{\"template\":\"builtin:CT\",\"output\":\""
+        + j(home.resolve("data/dangling/sub")) + "\"}"));
+    assertThat(Files.exists(outside.resolve("missing"))).isFalse();
+  }
+
+  /** 反过来：系统解析在允许的目录中、文本规范化在外面的路径同样拒绝（命令可能按文本处理路径）。 */
+  @Test
+  @DisabledOnOs(OS.WINDOWS)
+  void pathInsideOnlyThroughSymlinkThenDotDotIsRejected() throws Exception {
+    TestDicom.ct().write(home.resolve("data/a.dcm"));
+    Files.createDirectories(home.resolve("data/sub"));
+    symlink(outside.resolve("in"), home.resolve("data/sub"));
+    Path tricky = Path.of(outside.resolve("in") + "/../a.dcm");
+    assertThat(Files.exists(tricky)).isTrue();
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(tricky) + "\"]}"));
+  }
+
+  /** 不存在部分中的 .. 从真实前缀往上退；仍在根内时放行（POSIX 上系统随后可能报目录不存在，由命令本身报告）。 */
+  @Test
+  void dotDotInMissingTailStaysInsideTheRoot() throws Exception {
+    ToolResult r = call("gen", "{\"template\":\"builtin:CT\",\"output\":\""
+        + j(Path.of(home.resolve("data") + "/new/x/../y")) + "\"}");
+    assertThat(r.structured().at("/error/code").asText()).as(r.structured().toString())
+        .isNotEqualTo("INVALID_ARGUMENT");
+    assertInvalid(call("gen", "{\"template\":\"builtin:CT\",\"output\":\""
+        + j(Path.of(home.resolve("data") + "/new2/../../config/g")) + "\"}"));
   }
 
   @Test
