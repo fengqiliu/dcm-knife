@@ -18,6 +18,9 @@ public record CommitOptions(boolean enabled, ReplyMode reply, String replyTo, In
   /** 回报方式：auto 原关联仍在就用原关联，否则新开关联；same 只用原关联；new 总是新开关联。 */
   public enum ReplyMode { AUTO, SAME, NEW }
 
+  /** {@code delay} 的上限：停止时要等 delay 加 15 秒，过大会让停止等太久。 */
+  public static final int MAX_DELAY_SECONDS = 300;
+
   public static final CommitOptions DEFAULT =
       new CommitOptions(true, ReplyMode.AUTO, null, null, CommitFaults.NONE, Duration.ZERO);
 

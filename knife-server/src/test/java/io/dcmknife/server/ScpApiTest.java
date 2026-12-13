@@ -111,7 +111,8 @@ class ScpApiTest {
           new ScpApi.Commit(true, null, null, 0, null, null, null, null),
           new ScpApi.Commit(true, null, null, null, null, 0, null, null),
           new ScpApi.Commit(true, null, null, null, null, null, "xyz", null),
-          new ScpApi.Commit(true, null, null, null, null, null, null, -1))) {
+          new ScpApi.Commit(true, null, null, null, null, null, null, -1),
+          new ScpApi.Commit(true, null, null, null, null, null, null, 301))) {
         assertThatThrownBy(() -> api.storage.start(new ScpApi.Options("STORESCP", 0, paths.received().toString(),
             bad, null))).as(bad.toString()).isInstanceOf(KnifeException.class)
             .hasMessageContaining("INVALID_ARGUMENT");

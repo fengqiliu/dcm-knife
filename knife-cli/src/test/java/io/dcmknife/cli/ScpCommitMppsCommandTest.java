@@ -140,6 +140,19 @@ class ScpCommitMppsCommandTest {
     assertThat(badPort.stdoutJson().at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
   }
 
+  /** --commit-delay 最多 300 秒：停止时要等 delay 加 15 秒，过大会让 Ctrl+C 和界面停止等太久。 */
+  @Test
+  void commitDelayIsCappedAt300Seconds(@TempDir Path d) {
+    var r = CliHarness.withTempHome().run("scp", "store", "--port", "0", "--bind", "127.0.0.1", "--duration", "1",
+        "--commit-delay", "301", "--format", "json", "--dir", d.toString());
+    assertThat(r.exitCode()).isEqualTo(2);
+    assertThat(r.stdoutJson().at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+    assertThat(r.stdoutJson().at("/error/message").asText()).contains("300");
+    var ok = CliHarness.withTempHome().run("scp", "store", "--port", "0", "--bind", "127.0.0.1", "--duration", "1",
+        "--commit-delay", "300", "--format", "json", "--dir", d.toString());
+    assertThat(ok.exitCode()).isZero();
+  }
+
   @Test
   void invalidCommitOptionsAreInvalidArgument() {
     for (String[] bad : new String[][] {

@@ -159,7 +159,7 @@ onBeforeUnmount(() => {
           <label>回报端口（目标找不到时，发到请求方 IP 的此端口）
             <input v-model.number="commit.replyPort" type="number" min="1" max="65535">
           </label>
-          <label>回报前等待（秒）<input v-model.number="commit.delaySeconds" type="number" min="0"></label>
+          <label>回报前等待（秒）<input v-model.number="commit.delaySeconds" type="number" min="0" max="300"></label>
           <label>故障模拟：这些实例回失败（每行一个 UID）<textarea v-model="commit.failUids" rows="2"></textarea></label>
           <label>故障模拟：每 N 个实例失败一个<input v-model.number="commit.failEvery" type="number" min="1"></label>
           <label>故障模拟的失败原因<input v-model.trim="commit.failReason" placeholder="0x0110"></label>

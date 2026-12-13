@@ -169,7 +169,7 @@ public final class ScpCommand implements Callable<Integer> {
     String commitFailReason;
 
     @Option(names = "--commit-delay", paramLabel = "<秒>",
-        description = "承诺结果就绪前等待的秒数（默认 0），配合 auto 可测设备先断开、再新开关联回报")
+        description = "承诺结果就绪前等待的秒数（默认 0，最多 300），配合 auto 可测设备先断开、再新开关联回报")
     Integer commitDelaySeconds;
 
     @Override
@@ -202,6 +202,10 @@ public final class ScpCommand implements Callable<Integer> {
       }
       if (commitDelaySeconds != null && commitDelaySeconds < 0) {
         throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--commit-delay 不能为负数");
+      }
+      if (commitDelaySeconds != null && commitDelaySeconds > CommitOptions.MAX_DELAY_SECONDS) {
+        throw new KnifeException(ErrorCode.INVALID_ARGUMENT,
+            "--commit-delay 最多 " + CommitOptions.MAX_DELAY_SECONDS + " 秒");
       }
       int reason = commitFailReason == null ? CommitFaults.DEFAULT_REASON
           : parseStatus("--commit-fail-reason", commitFailReason, "0x0110");

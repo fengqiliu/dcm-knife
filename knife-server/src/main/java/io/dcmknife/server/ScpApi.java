@@ -191,6 +191,9 @@ final class ScpApi implements AutoCloseable {
     if (c.delaySeconds() != null && c.delaySeconds() < 0) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "回报延迟不能为负数");
     }
+    if (c.delaySeconds() != null && c.delaySeconds() > CommitOptions.MAX_DELAY_SECONDS) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "回报延迟最多 " + CommitOptions.MAX_DELAY_SECONDS + " 秒");
+    }
     int reason = CommitFaults.DEFAULT_REASON;
     if (c.failReason() != null && !c.failReason().isBlank()) {
       String s = c.failReason().strip().toLowerCase(Locale.ROOT);
