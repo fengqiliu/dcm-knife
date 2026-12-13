@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import queue
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -45,7 +46,7 @@ class Package:
         self.files = root / 'images'
         self.files.mkdir()
         native = self.app / 'lib/native'
-        check((native / ('sqlitejdbc.dll' if os.name == 'nt' else 'libsqlitejdbc.so')).is_file(),
+        check((native / {'win32': 'sqlitejdbc.dll', 'darwin': 'libsqlitejdbc.dylib'}.get(sys.platform, 'libsqlitejdbc.so')).is_file(),
               'missing SQLite native library')
         self.cmd = ([str(self.app / 'runtime/bin/java.exe'), '-Xmx256m', '-Dorg.sqlite.lib.path=' + str(native),
                      '-Djava.library.path=' + str(native), '-cp', str(self.app / 'lib/*'), 'io.dcmknife.cli.Main'] if os.name == 'nt'

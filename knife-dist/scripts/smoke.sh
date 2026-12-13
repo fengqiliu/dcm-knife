@@ -1,9 +1,10 @@
 #!/bin/sh
-# Smoke test for a linux-x64 package: unzip into a path with Chinese characters and spaces,
+# Smoke test for a Linux or macOS package: unzip into a path with Chinese characters and spaces,
 # run "version", start "scp store" on a free port and "echo" it, then index with "scp qr --reindex-only"
-# and check (via /proc/<pid>/maps) that SQLite loaded its native library from lib/native, not from /tmp.
+# and check (via /proc/<pid>/maps on Linux, lsof on macOS) that SQLite loaded its native library from
+# lib/native, not from a temporary directory.
 #
-# Usage:   sh smoke.sh <dcmknife-<ver>-linux-x64.zip>
+# Usage:   sh smoke.sh <dcmknife-<ver>-<linux|mac>-<arch>.zip>
 # Docker:  docker run --rm -v <knife-dist/target>:/w -v <knife-dist/scripts>:/s eclipse-temurin:21-jre \
 #            sh /s/smoke.sh /w/dcmknife-<ver>-linux-x64.zip
 # The image only provides a Linux userland; the test uses the runtime bundled in the zip.
@@ -39,7 +40,11 @@ DK=${DK%/}
 [ -x "$DK/dcmknife" ] || fail "launcher is not executable: $DK/dcmknife"
 [ -x "$DK/runtime/bin/java" ] || fail "runtime/bin/java is not executable"
 for d in config data logs; do [ -d "$DK/$d" ] || fail "missing directory $d"; done
-[ -f "$DK/lib/native/libsqlitejdbc.so" ] || fail "missing lib/native/libsqlitejdbc.so"
+if [ "$(uname -s)" = Darwin ]; then EXT=dylib; else EXT=so; fi
+SQLITE="$DK/lib/native/libsqlitejdbc.$EXT"
+for lib in libsqlitejdbc libopencv_java; do
+  [ -f "$DK/lib/native/$lib.$EXT" ] || fail "missing lib/native/$lib.$EXT"
+done
 
 # 1. version
 "$DK/dcmknife" version --format json >"$WORK/version.out" 2>"$WORK/version.err" \
@@ -64,8 +69,13 @@ done
 
 # scp store has opened data/index.db by now: SQLite must come from lib/native, not an extracted copy in /tmp
 if [ -r "/proc/$SCP_PID/maps" ]; then
-  grep -q "$DK/lib/native/libsqlitejdbc.so" "/proc/$SCP_PID/maps" \
+  grep -q "$SQLITE" "/proc/$SCP_PID/maps" \
     || fail "sqlite native library not loaded from lib/native: $(grep sqlitejdbc "/proc/$SCP_PID/maps" | head -n 1)"
+elif command -v lsof >/dev/null 2>&1; then
+  lsof -p "$SCP_PID" 2>/dev/null | grep -qF "$SQLITE" \
+    || fail "sqlite native library not loaded from lib/native: $(lsof -p "$SCP_PID" 2>/dev/null | grep sqlitejdbc | head -n 1)"
+else
+  echo "smoke: neither /proc nor lsof available, native library location not checked" >&2
 fi
 
 # 3. echo it
