@@ -109,13 +109,21 @@ public final class ScpRunner {
     int associations = 0;
     int files = 0;
     int failures = 0;
+    Integer[] extra = new Integer[5];
     for (Startable scp : scps) {
       ScpSummary s = scp.summary();
       associations += s.associations();
       files += s.filesStored();
       failures += s.failures();
+      Integer[] values = {s.commitRequests(), s.commitReportsFailed(), s.mppsCreated(), s.mppsSet(),
+          s.mppsRejected()};
+      for (int i = 0; i < extra.length; i++) {
+        if (values[i] != null) {
+          extra[i] = (extra[i] == null ? 0 : extra[i]) + values[i];
+        }
+      }
     }
     return new ScpSummary(first.aet(), first.port(), associations, files, failures, first.durationMs(), reason,
-        warnings);
+        warnings, extra[0], extra[1], extra[2], extra[3], extra[4]);
   }
 }

@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -22,11 +23,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.dcm4che3.data.UID;
 import org.dcm4che3.net.ApplicationEntity;
 import org.dcm4che3.net.Association;
+import org.dcm4che3.net.AssociationHandler;
 import org.dcm4che3.net.AssociationMonitor;
 import org.dcm4che3.net.Connection;
 import org.dcm4che3.net.Device;
 import org.dcm4che3.net.TransferCapability;
+import org.dcm4che3.net.pdu.AAssociateAC;
 import org.dcm4che3.net.pdu.AAssociateRJ;
+import org.dcm4che3.net.pdu.AAssociateRQ;
+import org.dcm4che3.net.pdu.PresentationContext;
+import org.dcm4che3.net.pdu.UserIdentityAC;
 import org.dcm4che3.net.service.BasicCEchoSCP;
 import org.dcm4che3.net.service.DicomServiceRegistry;
 import org.slf4j.Logger;
@@ -53,6 +59,8 @@ public abstract class ScpBase implements Startable {
   private final AtomicInteger failures = new AtomicInteger();
   /** 已接受、尚未关闭（报告还没生成）的关联数。 */
   private final AtomicInteger pendingReports = new AtomicInteger();
+  /** 即使传输能力中有 "*" 也要拒绝的 SOP 类（例如关闭的存储承诺）。 */
+  private final Set<String> refusedSopClasses = ConcurrentHashMap.newKeySet();
   private ExecutorService executor;
   private ScheduledExecutorService scheduled;
   private long startNanos;
@@ -76,6 +84,7 @@ public abstract class ScpBase implements Startable {
     ae.addConnection(conn);
     registry.addDicomService(new BasicCEchoSCP());
     device.setDimseRQHandler(registry);
+    device.setAssociationHandler(new RefusingHandler(refusedSopClasses));
     device.setAssociationMonitor(new CountingMonitor(new InboundReportMonitor(this::onReport), pendingReports));
   }
 
@@ -134,6 +143,11 @@ public abstract class ScpBase implements Startable {
         null);
   }
 
+  /** 拒绝该 SOP 类的表示上下文（结果为 abstract syntax not supported），即使传输能力中有 "*"。 */
+  protected void refuseSopClass(String cuid) {
+    refusedSopClasses.add(cuid);
+  }
+
   protected void countFileStored() {
     filesStored.incrementAndGet();
   }
@@ -160,6 +174,36 @@ public abstract class ScpBase implements Startable {
     }
     if (scheduled != null) {
       scheduled.shutdownNow();
+    }
+  }
+
+  /** 按正常规则协商后，把被拒绝 SOP 类的表示上下文改为不支持。 */
+  static final class RefusingHandler extends AssociationHandler {
+    private final Set<String> refused;
+
+    RefusingHandler(Set<String> refused) {
+      this.refused = refused;
+    }
+
+    @Override
+    protected AAssociateAC makeAAssociateAC(Association as, AAssociateRQ rq, UserIdentityAC userIdentity)
+        throws IOException {
+      AAssociateAC ac = super.makeAAssociateAC(as, rq, userIdentity);
+      if (refused.isEmpty()) {
+        return ac;
+      }
+      for (PresentationContext rqpc : rq.getPresentationContexts()) {
+        if (!refused.contains(rqpc.getAbstractSyntax())) {
+          continue;
+        }
+        PresentationContext acpc = ac.getPresentationContext(rqpc.getPCID());
+        if (acpc != null) {
+          ac.removePresentationContext(acpc);
+        }
+        ac.addPresentationContext(new PresentationContext(rqpc.getPCID(),
+            PresentationContext.ABSTRACT_SYNTAX_NOT_SUPPORTED, rqpc.getTransferSyntax()));
+      }
+      return ac;
     }
   }
 

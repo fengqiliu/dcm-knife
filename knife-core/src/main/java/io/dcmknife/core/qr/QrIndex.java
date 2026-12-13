@@ -213,7 +213,8 @@ public final class QrIndex implements AutoCloseable {
     String rootKey = rootKey(root, false);
     return read(c -> {
       List<io.dcmknife.core.stgcmt.CommitLookup.Found> out = new ArrayList<>();
-      try (var st = c.prepareStatement("SELECT sop_cuid, path FROM instance INDEXED BY instance_sop WHERE sop_iuid = ? AND " + UNDER)) {
+      try (var st = c.prepareStatement(
+          "SELECT sop_cuid, path FROM instance INDEXED BY instance_sop WHERE sop_iuid = ? AND " + UNDER)) {
         st.setString(1, sopIuid);
         bindUnder(st, 2, rootKey);
         try (var rs = st.executeQuery()) {

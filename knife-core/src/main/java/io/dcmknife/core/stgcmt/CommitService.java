@@ -1,0 +1,264 @@
+package io.dcmknife.core.stgcmt;
+
+import io.dcmknife.core.event.EventSink;
+import io.dcmknife.core.event.KnifeEvent;
+import java.io.IOException;
+import java.net.Socket;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.dcm4che3.data.Attributes;
+import org.dcm4che3.data.Sequence;
+import org.dcm4che3.data.Tag;
+import org.dcm4che3.data.UID;
+import org.dcm4che3.data.VR;
+import org.dcm4che3.net.Association;
+import org.dcm4che3.net.Commands;
+import org.dcm4che3.net.Dimse;
+import org.dcm4che3.net.DimseRSP;
+import org.dcm4che3.net.Status;
+import org.dcm4che3.net.pdu.PresentationContext;
+import org.dcm4che3.net.service.AbstractDicomService;
+import org.dcm4che3.net.service.DicomServiceException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Storage Commitment Push Model 的 SCP：收到 N-ACTION 后立即回成功响应，然后在后台判定结果，按回报方式发
+ * N-EVENT-REPORT。发出 {@code commit_request} 和 {@code commit_report} 事件。
+ */
+public final class CommitService extends AbstractDicomService {
+  private static final Logger LOG = LoggerFactory.getLogger(CommitService.class);
+  /** Storage Commitment Push Model 的固定 SOP 实例 UID。 */
+  public static final String INSTANCE_UID = UID.StorageCommitmentPushModelInstance;
+
+  private final CommitOptions opts;
+  private final CommitLookup lookup;
+  private final EventSink events;
+  private final AtomicInteger requests = new AtomicInteger();
+  private final AtomicInteger reportsFailed = new AtomicInteger();
+  private final Set<Job> pending = ConcurrentHashMap.newKeySet();
+
+  public CommitService(CommitOptions opts, CommitLookup lookup, EventSink events) {
+    super(UID.StorageCommitmentPushModel);
+    this.opts = opts;
+    this.lookup = lookup;
+    this.events = events == null ? EventSink.NOOP : events;
+  }
+
+  public int requests() {
+    return requests.get();
+  }
+
+  public int reportsFailed() {
+    return reportsFailed.get();
+  }
+
+  @Override
+  protected void onDimseRQ(Association as, PresentationContext pc, Dimse dimse, Attributes cmd, Attributes data)
+      throws IOException {
+    if (dimse != Dimse.N_ACTION_RQ) {
+      throw new DicomServiceException(Status.UnrecognizedOperation);
+    }
+    String tx = data == null ? null : data.getString(Tag.TransactionUID);
+    List<CommitItem> items = items(data);
+    int status = Status.Success;
+    String diagnosis = null;
+    if (!INSTANCE_UID.equals(cmd.getString(Tag.RequestedSOPInstanceUID))) {
+      status = Status.InvalidObjectInstance;
+      diagnosis = "N-ACTION 的 Requested SOP Instance UID 应为 " + INSTANCE_UID + "，对方发的是 "
+          + cmd.getString(Tag.RequestedSOPInstanceUID) + "；请对方检查存储承诺的实现";
+    } else if (cmd.getInt(Tag.ActionTypeID, 0) != 1) {
+      status = Status.NoSuchActionType;
+      diagnosis = "N-ACTION 的 Action Type ID 应为 1（Request Storage Commitment），对方发的是 "
+          + cmd.getInt(Tag.ActionTypeID, 0);
+    } else if (tx == null || tx.isBlank()) {
+      status = Status.MissingAttribute;
+      diagnosis = "承诺请求缺少 Transaction UID，无法回报结果；请对方检查存储承诺的实现";
+    } else if (data.getSequence(Tag.ReferencedSOPSequence) == null || items.isEmpty()) {
+      status = Status.MissingAttribute;
+      diagnosis = "承诺请求的 Referenced SOP Sequence 为空，没有要确认的影像";
+    }
+    requests.incrementAndGet();
+    Map<String, Object> req = new LinkedHashMap<>();
+    req.put("callingAet", as.getRemoteAET());
+    req.put("transactionUid", tx);
+    req.put("count", items.size());
+    if (status != Status.Success) {
+      req.put("status", hex(status));
+      req.put("diagnosis", diagnosis);
+    }
+    events.emit(KnifeEvent.of("commit_request", req));
+    as.tryWriteDimseRSP(pc, Commands.mkNActionRSP(cmd, status));
+    if (status != Status.Success) {
+      return;
+    }
+    var job = new Job(as, tx, items);
+    pending.add(job);
+    try {
+      as.getDevice().execute(job::run);
+    } catch (RuntimeException e) {
+      job.finish(false, modeName(as), describe(as), "服务正在停止，无法处理承诺请求", null);
+    }
+  }
+
+  /** 一个已接受的承诺请求：等待、判定、回报，事件只发一次。 */
+  private final class Job {
+    final Association as;
+    final String tx;
+    final List<CommitItem> items;
+    final AtomicBoolean done = new AtomicBoolean();
+    volatile CommitOutcome outcome;
+
+    Job(Association as, String tx, List<CommitItem> items) {
+      this.as = as;
+      this.tx = tx;
+      this.items = items;
+    }
+
+    void run() {
+      try {
+        if (!opts.delay().isZero()) {
+          Thread.sleep(opts.delay().toMillis());
+        }
+        outcome = CommitEvaluator.evaluate(items, lookup, opts.faults());
+        report();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        finish(false, modeName(as), describe(as), "服务停止前未能发出回报", outcome);
+      } catch (RuntimeException e) {
+        LOG.warn("处理承诺请求 {} 失败", tx, e);
+        finish(false, modeName(as), describe(as), "处理承诺请求时出错：" + e.getMessage(), outcome);
+      }
+    }
+
+    void report() throws InterruptedException {
+      boolean open = as.isReadyForDataTransfer();
+      if (opts.reply() == CommitOptions.ReplyMode.SAME && !open) {
+        finish(false, "same", describe(as), "设备在收到承诺结果前已断开原关联，--commit-reply same 无法回报；"
+            + "可改用 --commit-reply auto 或 new，并用 --commit-reply-to 等指定回报目标", outcome);
+        return;
+      }
+      if (opts.reply() == CommitOptions.ReplyMode.NEW || !open) {
+        finish(false, "new", null, "暂不支持新开关联回报", outcome);
+        return;
+      }
+      int eventType = outcome.failed().isEmpty() ? 1 : 2;
+      try {
+        DimseRSP rsp = as.neventReport(UID.StorageCommitmentPushModel, INSTANCE_UID, eventType,
+            eventInfo(tx, outcome), null);
+        rsp.next();
+        int st = rsp.getCommand().getInt(Tag.Status, -1);
+        if (st == Status.Success) {
+          finish(true, "same", describe(as), null, outcome);
+        } else {
+          finish(false, "same", describe(as), "设备对 N-EVENT-REPORT 回了状态 " + hex(st)
+              + "，没有接受承诺结果；请检查设备的存储承诺设置", outcome);
+        }
+      } catch (IOException e) {
+        finish(false, "same", describe(as), "在原关联上发送承诺结果失败：" + e.getMessage(), outcome);
+      }
+    }
+
+    void finish(boolean ok, String mode, String destination, String diagnosis, CommitOutcome result) {
+      if (!done.compareAndSet(false, true)) {
+        return;
+      }
+      pending.remove(this);
+      if (!ok) {
+        reportsFailed.incrementAndGet();
+      }
+      events.emit(KnifeEvent.of("commit_report", reportData(tx, result, mode, destination, ok, diagnosis)));
+    }
+  }
+
+  static Map<String, Object> reportData(String tx, CommitOutcome outcome, String mode, String destination,
+      boolean ok, String diagnosis) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("transactionUid", tx);
+    List<CommitFailure> failed = outcome == null ? List.of() : outcome.failed();
+    m.put("succeeded", outcome == null ? 0 : outcome.succeeded().size());
+    m.put("failed", failed.size());
+    List<Map<String, Object>> failures = new ArrayList<>();
+    for (CommitFailure f : CommitEvaluator.cappedFailures(failed)) {
+      Map<String, Object> fm = new LinkedHashMap<>();
+      fm.put("sopInstanceUid", f.sopInstanceUid());
+      fm.put("sopClassUid", f.sopClassUid());
+      fm.put("reason", hex(f.reason()));
+      fm.put("reasonText", f.reasonText());
+      failures.add(fm);
+    }
+    m.put("failures", failures);
+    m.put("failuresTruncated", failed.size() > CommitEvaluator.MAX_FAILURES);
+    m.put("mode", mode);
+    m.put("destination", destination);
+    m.put("ok", ok);
+    if (diagnosis != null) {
+      m.put("diagnosis", diagnosis);
+    }
+    return m;
+  }
+
+  /** N-EVENT-REPORT 的 Event Information：成功的列在 Referenced SOP Sequence，失败的列在 Failed SOP Sequence。 */
+  public static Attributes eventInfo(String tx, CommitOutcome outcome) {
+    Attributes info = new Attributes();
+    info.setString(Tag.TransactionUID, VR.UI, tx);
+    if (!outcome.succeeded().isEmpty()) {
+      Sequence ok = info.newSequence(Tag.ReferencedSOPSequence, outcome.succeeded().size());
+      for (CommitItem i : outcome.succeeded()) {
+        Attributes it = new Attributes(2);
+        it.setString(Tag.ReferencedSOPClassUID, VR.UI, i.sopClassUid());
+        it.setString(Tag.ReferencedSOPInstanceUID, VR.UI, i.sopInstanceUid());
+        ok.add(it);
+      }
+    }
+    if (!outcome.failed().isEmpty()) {
+      Sequence bad = info.newSequence(Tag.FailedSOPSequence, outcome.failed().size());
+      for (CommitFailure f : outcome.failed()) {
+        Attributes it = new Attributes(3);
+        it.setString(Tag.ReferencedSOPClassUID, VR.UI, f.sopClassUid());
+        it.setString(Tag.ReferencedSOPInstanceUID, VR.UI, f.sopInstanceUid());
+        it.setInt(Tag.FailureReason, VR.US, f.reason());
+        bad.add(it);
+      }
+    }
+    return info;
+  }
+
+  private static List<CommitItem> items(Attributes data) {
+    Sequence seq = data == null ? null : data.getSequence(Tag.ReferencedSOPSequence);
+    if (seq == null) {
+      return List.of();
+    }
+    List<CommitItem> items = new ArrayList<>(seq.size());
+    for (Attributes it : seq) {
+      items.add(new CommitItem(it.getString(Tag.ReferencedSOPClassUID), it.getString(Tag.ReferencedSOPInstanceUID)));
+    }
+    return items;
+  }
+
+  private String modeName(Association as) {
+    return switch (opts.reply()) {
+      case SAME -> "same";
+      case NEW -> "new";
+      case AUTO -> as.isReadyForDataTransfer() ? "same" : "new";
+    };
+  }
+
+  /** 原关联对方的 {@code AE@主机:端口}。 */
+  static String describe(Association as) {
+    Socket s = as.getSocket();
+    String host = s == null || s.getInetAddress() == null ? "?" : s.getInetAddress().getHostAddress();
+    return as.getRemoteAET() + "@" + host + ":" + (s == null ? "?" : s.getPort());
+  }
+
+  static String hex(int status) {
+    return String.format(Locale.ROOT, "0x%04X", status);
+  }
+}
