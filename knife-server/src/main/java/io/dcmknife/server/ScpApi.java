@@ -2,6 +2,7 @@ package io.dcmknife.server;
 
 import io.dcmknife.core.config.AppPaths;
 import io.dcmknife.core.config.Node;
+import io.dcmknife.core.config.NodeRef;
 import io.dcmknife.core.config.NodeStore;
 import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.DiagnosisStore;
@@ -20,13 +21,18 @@ import io.dcmknife.core.scp.ScpBase;
 import io.dcmknife.core.scp.ScpSummary;
 import io.dcmknife.core.scp.StorageScp;
 import io.dcmknife.core.scp.StorageScpOptions;
+import io.dcmknife.core.stgcmt.CommitFaults;
+import io.dcmknife.core.stgcmt.CommitOptions;
 import io.javalin.config.JavalinConfig;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -134,10 +140,77 @@ final class ScpApi implements AutoCloseable {
     }
   }
 
-  record Options(String aet, Integer port, String path) {}
+  /**
+   * 启动请求。{@code commit} 只用于 store，缺省为启用存储承诺、auto 回报；{@code mpps} 只用于 mwl，缺省为启用。
+   */
+  record Options(String aet, Integer port, String path, Commit commit, Boolean mpps) {
+    Options(String aet, Integer port, String path) {
+      this(aet, port, path, null, null);
+    }
+  }
+
+  /** Storage 的存储承诺设置，各项含义同 scp store 的 --commit-* 选项；null 表示缺省。 */
+  record Commit(Boolean enabled, String reply, String replyTo, Integer replyPort, List<String> failUids,
+      Integer failEvery, String failReason, Integer delaySeconds) {}
+
   record Snapshot(boolean running, Path path, ScpSummary summary, List<Entry> events,
       Map<String, Object> index, String error) {}
-  record Entry(Instant time, String event, String detail) {}
+
+  /** 一条事件；{@code data} 只在界面需要展开详情的事件上给出（启动、承诺请求与回报、MPPS），其余为 null。 */
+  record Entry(Instant time, String event, String detail, Map<String, Object> data) {}
+
+  /** 快照中带出原始字段的事件。 */
+  private static final Set<String> WITH_DATA = Set.of("scp_started", "commit_request", "commit_report",
+      "mpps_received");
+
+  static CommitOptions commitOptions(Commit c) {
+    if (c == null) {
+      return CommitOptions.DEFAULT;
+    }
+    String reply = c.reply() == null || c.reply().isBlank() ? "auto" : c.reply().strip().toLowerCase(Locale.ROOT);
+    CommitOptions.ReplyMode mode = switch (reply) {
+      case "auto" -> CommitOptions.ReplyMode.AUTO;
+      case "same" -> CommitOptions.ReplyMode.SAME;
+      case "new" -> CommitOptions.ReplyMode.NEW;
+      default -> throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "回报方式只能是 auto、same 或 new");
+    };
+    String replyTo = c.replyTo() == null || c.replyTo().isBlank() ? null : c.replyTo().strip();
+    if (replyTo != null) {
+      try {
+        NodeRef.parse(replyTo);
+      } catch (KnifeException e) {
+        throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "回报目标应为节点名或 AE@主机:端口：" + e.getMessage());
+      }
+    }
+    if (c.replyPort() != null && (c.replyPort() < 1 || c.replyPort() > 65535)) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "回报端口须在 1–65535 范围内");
+    }
+    if (c.failEvery() != null && c.failEvery() <= 0) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "“每 N 个失败”的 N 必须大于 0");
+    }
+    if (c.delaySeconds() != null && c.delaySeconds() < 0) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "回报延迟不能为负数");
+    }
+    int reason = CommitFaults.DEFAULT_REASON;
+    if (c.failReason() != null && !c.failReason().isBlank()) {
+      String s = c.failReason().strip().toLowerCase(Locale.ROOT);
+      try {
+        reason = s.startsWith("0x") ? Integer.parseInt(s.substring(2), 16) : Integer.parseInt(s);
+      } catch (NumberFormatException e) {
+        reason = -1;
+      }
+      if (reason < 0 || reason > 0xFFFF) {
+        throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "失败原因应为 0x0000–0xFFFF 的状态码，如 0x0110");
+      }
+    }
+    Set<String> uids = new LinkedHashSet<>();
+    if (c.failUids() != null) {
+      c.failUids().stream().filter(u -> u != null && !u.isBlank()).map(String::strip).forEach(uids::add);
+    }
+    return new CommitOptions(!Boolean.FALSE.equals(c.enabled()), mode, replyTo, c.replyPort(),
+        new CommitFaults(uids, c.failEvery(), reason),
+        Duration.ofSeconds(c.delaySeconds() == null ? 0 : c.delaySeconds()));
+  }
 
   // 回调不得等待启停锁，stop() 会等关联报告生成。
   private static final class Log {
@@ -169,10 +242,19 @@ final class ScpApi implements AutoCloseable {
             + (data.get("destination") == null ? "" : " → " + data.get("destination")) + " · 成功 "
             + data.get("completed") + " · 失败 " + data.get("failed")
             + (Boolean.TRUE.equals(data.get("canceled")) ? " · 已取消" : "");
+        case "commit_request" -> data.get("callingAet") + " · " + data.get("count") + " 个实例"
+            + (data.get("diagnosis") == null ? "" : " · 已拒绝：" + data.get("diagnosis"));
+        case "commit_report" -> (Boolean.TRUE.equals(data.get("ok")) ? "已回报" : "回报失败") + " · "
+            + ("new".equals(data.get("mode")) ? "新开关联" : "原关联")
+            + (data.get("destination") == null ? "" : " → " + data.get("destination")) + " · 成功 "
+            + data.get("succeeded") + " · 失败 " + data.get("failed");
+        case "mpps_received" -> data.get("callingAet") + " · " + ("create".equals(data.get("op")) ? "N-CREATE"
+            : "N-SET") + " · " + data.get("status") + " · " + data.get("responseStatus");
         case "error" -> String.valueOf(data.get("message"));
         default -> "";
       };
-      recent.addFirst(new Entry(event.ts(), event.event(), detail));
+      recent.addFirst(new Entry(event.ts(), event.event(), detail,
+          WITH_DATA.contains(event.event()) ? data : null));
       if (recent.size() > 100) {
         recent.removeLast();
       }
@@ -223,11 +305,12 @@ final class ScpApi implements AutoCloseable {
           if (!Files.isWritable(target)) {
             throw new KnifeException(ErrorCode.IO_ERROR, "接收目录不可写 " + target);
           }
+          CommitOptions commit = commitOptions(request.commit());
           service = new StorageScp(new StorageScpOptions(request.aet(), HOST, request.port(), target,
-              Set.of(), Set.of(), Set.of(), null), next::accept, reports, indexOrNull());
+              Set.of(), Set.of(), Set.of(), null, commit), next::accept, reports, indexOrNull(), nodes);
         }
-        case "mwl" -> service = new MwlScp(new MwlScpOptions(request.aet(), HOST, request.port(), target, Set.of()),
-            next::accept, reports);
+        case "mwl" -> service = new MwlScp(new MwlScpOptions(request.aet(), HOST, request.port(), target, Set.of(),
+            !Boolean.FALSE.equals(request.mpps()), paths.data().resolve("mpps")), next::accept, reports);
         default -> {
           if (!Files.isDirectory(target)) {
             throw new KnifeException(ErrorCode.FILE_NOT_FOUND, "影像目录 " + target)
