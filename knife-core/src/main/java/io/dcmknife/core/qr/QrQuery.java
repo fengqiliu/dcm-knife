@@ -46,7 +46,7 @@ public final class QrQuery {
     int[] allowed = allowed(model, level);
     Attributes matchKeys = matchKeys(keys, allowed);
     List<Object> params = new ArrayList<>();
-    String where = where(keys, params);
+    String where = where(level, keys, params);
     String sql = """
         SELECT g.n_inst, g.n_series, g.n_study, g.mods, i.header FROM (
           SELECT min(rowid) rid, COUNT(*) n_inst, COUNT(DISTINCT series_iuid) n_series,
@@ -81,7 +81,8 @@ public final class QrQuery {
           "获取时 " + keyword(level.uniqueKey) + " 不能使用通配符，请先查询再按具体值获取");
     }
     List<Object> params = new ArrayList<>();
-    String sql = "SELECT path, sop_cuid, sop_iuid, ts FROM instance WHERE " + where(keys, params) + " ORDER BY rowid";
+    String sql = "SELECT path, sop_cuid, sop_iuid, ts FROM instance WHERE " + where(level, keys, params)
+        + " ORDER BY rowid";
     return index.read(c -> {
       Map<String, IndexedInstance> found = new LinkedHashMap<>();
       try (var st = c.prepareStatement(sql)) {
@@ -152,10 +153,14 @@ public final class QrQuery {
     return out;
   }
 
-  private String where(Attributes keys, List<Object> params) {
+  /**
+   * SQL 预筛只用本级及上级的唯一键：分层查询中低于本级的键不参与匹配（PS3.4 C.4.1.2），
+   * 否则会错误地缩小结果并少算 NumberOf*Related* 统计。
+   */
+  private String where(QrLevel level, Attributes keys, List<Object> params) {
     var sql = new StringBuilder(QrIndex.UNDER);
     params.add(UNDER_MARK);
-    for (int i = 0; i < COLUMNS.length; i++) {
+    for (int i = 0; i <= level.ordinal(); i++) {
       String[] values = keys.getStrings(UID_COLUMNS[i][0]);
       if (values == null) {
         continue;

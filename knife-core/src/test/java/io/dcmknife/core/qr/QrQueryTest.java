@@ -166,6 +166,58 @@ class QrQueryTest {
   }
 
   @Test
+  void studyLevelIgnoresSeriesKeyAndKeepsFullCounts() throws Exception {
+    var rows = query.find(QrModel.STUDY_ROOT, keys("STUDY", Tag.StudyInstanceUID, VR.UI, S3,
+        Tag.SeriesInstanceUID, VR.UI, S3 + ".1", Tag.NumberOfStudyRelatedSeries, VR.IS, "",
+        Tag.NumberOfStudyRelatedInstances, VR.IS, ""));
+
+    assertThat(rows).hasSize(1);
+    assertThat(rows.getFirst().getInt(Tag.NumberOfStudyRelatedSeries, 0)).isEqualTo(2);
+    assertThat(rows.getFirst().getInt(Tag.NumberOfStudyRelatedInstances, 0)).isEqualTo(3);
+    assertThat(rows.getFirst().contains(Tag.SeriesInstanceUID)).isTrue();
+    assertThat(rows.getFirst().getString(Tag.SeriesInstanceUID)).isNull();
+  }
+
+  @Test
+  void studyLevelSeriesKeyMatchingNothingIsIgnored() throws Exception {
+    var rows = query.find(QrModel.STUDY_ROOT, keys("STUDY", Tag.StudyInstanceUID, VR.UI, S1,
+        Tag.SeriesInstanceUID, VR.UI, "9.9.9", Tag.SOPInstanceUID, VR.UI, "9.9.9.1"));
+
+    assertThat(rows).extracting(r -> r.getString(Tag.StudyInstanceUID)).containsExactly(S1);
+  }
+
+  @Test
+  void seriesLevelIgnoresSopInstanceKey() throws Exception {
+    var rows = query.find(QrModel.STUDY_ROOT, keys("SERIES", Tag.StudyInstanceUID, VR.UI, S3,
+        Tag.SeriesInstanceUID, VR.UI, S3 + ".1", Tag.SOPInstanceUID, VR.UI, S3 + ".1.2",
+        Tag.NumberOfSeriesRelatedInstances, VR.IS, ""));
+
+    assertThat(rows).hasSize(1);
+    assertThat(rows.getFirst().getInt(Tag.NumberOfSeriesRelatedInstances, 0)).isEqualTo(2);
+  }
+
+  @Test
+  void patientLevelIgnoresStudyAndSeriesKeys() throws Exception {
+    var rows = query.find(QrModel.PATIENT_ROOT, keys("PATIENT", Tag.PatientID, VR.LO, "P1",
+        Tag.StudyInstanceUID, VR.UI, S2, Tag.SeriesInstanceUID, VR.UI, S2 + ".1",
+        Tag.NumberOfPatientRelatedStudies, VR.IS, "", Tag.NumberOfPatientRelatedInstances, VR.IS, ""));
+
+    assertThat(rows).hasSize(1);
+    assertThat(rows.getFirst().getInt(Tag.NumberOfPatientRelatedStudies, 0)).isEqualTo(2);
+    assertThat(rows.getFirst().getInt(Tag.NumberOfPatientRelatedInstances, 0)).isEqualTo(3);
+  }
+
+  @Test
+  void upperLevelUniqueKeysStillFilter() throws Exception {
+    assertThat(query.find(QrModel.STUDY_ROOT, keys("SERIES", Tag.StudyInstanceUID, VR.UI, S1,
+        Tag.SeriesInstanceUID, VR.UI, S3 + ".1"))).isEmpty();
+    assertThat(query.find(QrModel.PATIENT_ROOT, keys("STUDY", Tag.PatientID, VR.LO, "P2",
+        Tag.StudyInstanceUID, VR.UI, S1))).isEmpty();
+    assertThat(query.find(QrModel.PATIENT_ROOT, keys("STUDY", Tag.PatientID, VR.LO, "P1",
+        Tag.StudyInstanceUID, VR.UI, ""))).hasSize(2);
+  }
+
+  @Test
   void locateUidList() throws Exception {
     var studies = query.locate(QrModel.STUDY_ROOT, keys("STUDY", Tag.StudyInstanceUID, VR.UI, S1 + "\\" + S3));
     var patient = query.locate(QrModel.PATIENT_ROOT, keys("PATIENT", Tag.PatientID, VR.LO, "P1"));
