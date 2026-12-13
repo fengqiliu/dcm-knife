@@ -220,6 +220,39 @@ class QrScpIT {
     }
   }
 
+  /** 没有匹配的实例时不连接移动目标，直接以 0 个子操作成功结束。 */
+  @Test
+  void moveMatchingNothingDoesNotContactDestination() throws Exception {
+    var accepted = new java.util.concurrent.atomic.AtomicInteger();
+    try (var listener = new java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())) {
+      Thread.ofVirtual().start(() -> {
+        while (true) {
+          try (var s = listener.accept()) {
+            accepted.incrementAndGet();
+          } catch (IOException e) {
+            return;
+          }
+        }
+      });
+      new NodeStore(paths).add(new Node("dest", "DEST", "127.0.0.1", listener.getLocalPort(), false, null, null),
+          false);
+      start();
+      try (var c = connector()) {
+        var r = new RetrieveService().move(c, new RetrieveRequest(qrNode(), Level.STUDY,
+            Map.of(TagPath.parse("StudyInstanceUID"), "9.9.9"), "DEST", null, null, List.of()));
+        assertThat(r.finalStatus().hex()).isEqualTo("0x0000");
+        assertThat(r.completed()).isZero();
+        assertThat(r.failed()).isZero();
+      }
+    }
+    assertThat(accepted).hasValue(0);
+    assertThat(events).anySatisfy(e -> {
+      assertThat(e.event()).isEqualTo("qr_retrieve");
+      assertThat(e.data()).containsEntry("op", "C-MOVE").containsEntry("instances", 0)
+          .containsEntry("completed", 0).containsEntry("failed", 0);
+    });
+  }
+
   @Test
   void moveUnknownDestinationReturnsA801() {
     start();

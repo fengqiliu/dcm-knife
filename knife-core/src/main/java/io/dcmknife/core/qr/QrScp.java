@@ -178,6 +178,10 @@ public final class QrScp extends ScpBase {
       String dest = rq.getString(Tag.MoveDestination);
       Node target = destinations.resolve(dest);
       List<InstanceLocator> insts = locators(locate(QrModel.ofMove(rq.getString(Tag.AffectedSOPClassUID)), keys));
+      if (insts.isEmpty()) {
+        // 没有可发送的实例：不建立子关联，直接以 0 个子操作成功结束
+        return new Task(Dimse.C_MOVE_RQ, as, pc, rq, insts, null, dest);
+      }
       var request = new AAssociateRQ();
       request.setCallingAET(ae.getAETitle());
       request.setCalledAET(target.aet());
@@ -231,6 +235,14 @@ public final class QrScp extends ScpBase {
       super(dimse, rqas, pc, rqCmd, insts, storeas);
       this.destination = destination;
       setSendPendingRSP(true);
+    }
+
+    /** C-MOVE 没有匹配时不建立子关联，{@code storeas} 为 null。 */
+    @Override
+    protected void releaseStoreAssociation(Association storeas) {
+      if (storeas != null) {
+        super.releaseStoreAssociation(storeas);
+      }
     }
 
     /**
