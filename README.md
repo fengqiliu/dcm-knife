@@ -14,7 +14,7 @@ RIS/PACS 对接调试用的 DICOM 工具，面向到医院现场的实施工程�
 - **协商诊断**：每次关联输出可读的诊断报告，附中文原因和排查建议。
 - **界面**：`dcmknife ui` 在浏览器中提供以上功能的表单化操作。
 - **可被 Agent 调用**：所有命令非交互运行，`--format json/jsonl` 输出稳定的结构化结果，`capabilities` 和 `schema` 命令描述命令、参数与错误码。
-- **MCP 服务**：`dcmknife mcp` 让 Claude Code、Claude Desktop 等 Agent 把命令当作工具直接调用（如 `claude mcp add dcmknife -- <解压目录>\dcmknife.cmd mcp --root <目录>`，配置方法见现场使用说明 5.1），默认遮蔽患者身份信息，文件访问限定在 `--root` 指定的目录和 便携目录`/data`，向生产节点发送需要人确认。
+- **MCP 服务**：`dcmknife mcp` 让 Claude Code、Claude Desktop 等 Agent 把命令当作工具直接调用（如 `claude mcp add dcmknife -- <解压目录>\dcmknife.cmd mcp --root <目录>`，配置方法见现场使用说明 5.1），默认遮蔽患者身份信息，文件访问限定在 `--root` 指定的目录和便携目录下的 `data`，向生产节点发送需要人确认。
 - **防误操作**：节点可标记为生产，向生产节点发送必须显式确认；修改默认写到新目录，原地覆盖自动保留 `.bak`。
 
 ## 支持的平台
