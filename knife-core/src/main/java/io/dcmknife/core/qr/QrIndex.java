@@ -274,6 +274,8 @@ public final class QrIndex implements AutoCloseable {
     final BooleanSupplier cancelled;
     final long start;
     final Set<String> seen = new HashSet<>();
+    /** 索引库自己的文件（目录包含 data/index.db 时）：跳过，不计入扫描和失败。 */
+    final Set<String> own = ownFiles();
     final List<Row> pending = new ArrayList<>();
     /** 索引中已有、但改动后无法再解析的文件：旧记录随下一批提交删除。 */
     final List<String> stale = new ArrayList<>();
@@ -303,7 +305,7 @@ public final class QrIndex implements AutoCloseable {
         stopped = true;
         return java.nio.file.FileVisitResult.TERMINATE;
       }
-      if (!attrs.isRegularFile() || f.getFileName().toString().endsWith(".part")) {
+      if (!attrs.isRegularFile() || f.getFileName().toString().endsWith(".part") || own.contains(f.toString())) {
         return java.nio.file.FileVisitResult.CONTINUE;
       }
       scanned++;
@@ -361,6 +363,17 @@ public final class QrIndex implements AutoCloseable {
       failed++;
       return java.nio.file.FileVisitResult.CONTINUE;
     }
+  }
+
+  /** 索引库及其 WAL、共享内存和回滚日志文件的真实路径写法，与遍历得到的路径可直接比较。 */
+  private Set<String> ownFiles() {
+    String db;
+    try {
+      db = file.toRealPath().toString();
+    } catch (IOException e) {
+      db = file.toAbsolutePath().normalize().toString();
+    }
+    return Set.of(db, db + "-wal", db + "-shm", db + "-journal");
   }
 
   private record Row(String path, long size, long mtime, String patientId, String study,

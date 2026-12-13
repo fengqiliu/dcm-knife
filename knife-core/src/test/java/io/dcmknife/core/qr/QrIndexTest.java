@@ -136,6 +136,20 @@ class QrIndexTest {
   }
 
   @Test
+  void indexOwnFilesAreSkippedWhenUnderTheRoot() throws Exception {
+    TestDicom.ct().write(root.resolve("a.dcm"));
+    TestDicom.ct().write(root.resolve("b.dcm"));
+    index.put(root, TestDicom.ct().write(root.resolve("c.dcm"))); // 让 WAL 中有内容
+    assertThat(Path.of(index.file() + "-wal")).exists();
+
+    IndexProgress result = index.sync(home, p -> {}, () -> false);
+
+    assertThat(result.failed()).isZero();
+    assertThat(result.scanned()).isEqualTo(3);
+    assertThat(index.count(home)).isEqualTo(3);
+  }
+
+  @Test
   void headerExcludesPixelData() {
     Path file = TestDicom.ct().patient("WANG^WU", "P9").write(root.resolve("a.dcm"));
     index.sync(root, p -> {}, () -> false);
