@@ -35,6 +35,7 @@ import io.dcmknife.core.scp.StorageScp;
 import io.dcmknife.core.scp.StorageScpOptions;
 import io.dcmknife.core.stgcmt.CommitFaults;
 import io.dcmknife.core.stgcmt.CommitOptions;
+import io.dcmknife.core.stgcmt.CommitService;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -57,9 +58,9 @@ import picocli.CommandLine.ParentCommand;
         ScpCommand.Qr.class})
 public final class ScpCommand implements Callable<Integer> {
   static final String NAME = "scp";
+  /** 停止时等待承诺回报在 --commit-delay 之外的上限（取 core 的默认值）。 */
+  static final long COMMIT_STOP_EXTRA_MS = CommitService.Timing.DEFAULT.stopExtra().toMillis();
   /** 启用存储承诺时在 stderr 输出的提示。 */
-  /** 停止时等待承诺回报在 --commit-delay 之外的上限（与 core 中的 15 秒一致）。 */
-  static final long COMMIT_STOP_EXTRA_MS = 15_000;
   static final String COMMIT_WARNING = "设备收到成功的存储承诺后可能删除本地影像，测试时请确认设备的自动删除设置。";
 
   @ParentCommand KnifeCommand parent;
