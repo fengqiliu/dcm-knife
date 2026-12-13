@@ -7,6 +7,8 @@ import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ProductionGuardTest {
   private static final Node PRODUCTION =
@@ -70,6 +72,28 @@ class ProductionGuardTest {
           assertThat(e.code()).isEqualTo(ErrorCode.PRODUCTION_CONFIRMATION_MISMATCH);
           assertThat(e.getMessage()).endsWith("--confirm-production prod");
         });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"127.000.000.001", "127.1", "127.0.1", "2130706433", "127.0.0.1."})
+  void alternativeIpv4SpellingsMatchProductionAddress(String host) {
+    var prod = new Node("prod", "PACS", "127.0.0.1", 11112, true, null, null);
+    var adHoc = new Node(null, "PACS", host, 11112, false, null, null);
+    assertThatExceptionOfType(KnifeException.class)
+        .isThrownBy(() -> ProductionGuard.check(adHoc, List.of(prod), null))
+        .extracting(KnifeException::code).isEqualTo(ErrorCode.CONFIRMATION_REQUIRED);
+  }
+
+  @Test
+  void numericSpellingsAreCanonicalizedWithoutDns() {
+    assertThat(ProductionGuard.sameAddress(new Node(null, "A", "10.1", 104, false, null, null),
+        new Node(null, "B", "10.0.0.1", 104, false, null, null))).isTrue();
+    assertThat(ProductionGuard.sameAddress(new Node(null, "A", "127.0.0.2", 104, false, null, null),
+        new Node(null, "B", "127.0.0.1", 104, false, null, null))).isFalse();
+    assertThat(ProductionGuard.sameAddress(new Node(null, "A", "256.0.0.1", 104, false, null, null),
+        new Node(null, "B", "0.0.0.1", 104, false, null, null))).isFalse();
+    assertThat(ProductionGuard.sameAddress(new Node(null, "A", "99999999999999999999", 104, false, null, null),
+        new Node(null, "B", "127.0.0.1", 104, false, null, null))).isFalse();
   }
 
   @Test
