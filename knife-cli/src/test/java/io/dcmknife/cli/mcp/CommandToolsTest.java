@@ -171,4 +171,27 @@ class CommandToolsTest {
   static String json(Path p) {
     return p.toString().replace("\\", "\\\\");
   }
+
+  @Test
+  void lineBufferWithCallbackKeepsOnlyTheLastLine() {
+    List<String> seen = new ArrayList<>();
+    var buffer = new CommandTools.LineBuffer(seen::add);
+    byte[] chunk = ("{\"event\":\"file_stored\",\"n\":\"" + "x".repeat(100) + "\"}\n")
+        .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    for (int i = 0; i < 10_000; i++) {
+      buffer.write(chunk, 0, chunk.length);
+    }
+    byte[] last = "\n{\"ok\":true}\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    buffer.write(last, 0, last.length);
+    assertThat(seen).hasSize(10_001);
+    assertThat(buffer.text().strip()).isEqualTo("{\"ok\":true}");
+  }
+
+  @Test
+  void lineBufferWithoutCallbackKeepsEverything() {
+    var buffer = new CommandTools.LineBuffer(null);
+    byte[] bytes = "a\nb\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    buffer.write(bytes, 0, bytes.length);
+    assertThat(buffer.text()).isEqualTo("a\nb\n");
+  }
 }

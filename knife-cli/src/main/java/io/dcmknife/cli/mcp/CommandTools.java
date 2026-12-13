@@ -541,11 +541,15 @@ public class CommandTools implements McpTools {
     return out;
   }
 
-  /** 按行收集输出，可选地对每个完整行回调。 */
-  private static final class LineBuffer extends OutputStream {
+  /**
+   * 按行收集输出，可选地对每个完整行回调。有回调时（后台服务、进度）只保留最后一个非空行和未结束的行，
+   * 不累积全部输出：后台服务可能运行数小时。
+   */
+  static final class LineBuffer extends OutputStream {
     private final ByteArrayOutputStream all = new ByteArrayOutputStream();
     private final ByteArrayOutputStream line = new ByteArrayOutputStream();
     private final java.util.function.Consumer<String> lines;
+    private String lastLine = "";
 
     LineBuffer(java.util.function.Consumer<String> lines) {
       this.lines = lines;
@@ -553,14 +557,15 @@ public class CommandTools implements McpTools {
 
     @Override
     public synchronized void write(int b) {
-      all.write(b);
       if (lines == null) {
+        all.write(b);
         return;
       }
       if (b == '\n') {
         String s = line.toString(StandardCharsets.UTF_8).strip();
         line.reset();
         if (!s.isEmpty()) {
+          lastLine = s;
           lines.accept(s);
         }
       } else {
@@ -579,8 +584,12 @@ public class CommandTools implements McpTools {
       }
     }
 
+    /** 无回调时为全部输出；有回调时为最后一个非空行加上未结束的行。 */
     synchronized String text() {
-      return all.toString(StandardCharsets.UTF_8);
+      if (lines == null) {
+        return all.toString(StandardCharsets.UTF_8);
+      }
+      return lastLine + "\n" + line.toString(StandardCharsets.UTF_8);
     }
   }
 
