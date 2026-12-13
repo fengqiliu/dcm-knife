@@ -22,12 +22,21 @@ public final class ScpRunner {
   private volatile Startable starting;
   private final CountDownLatch done = new CountDownLatch(1);
 
-  /** 包装事件接收方：{@code file_stored} 和 {@code association} 事件会更新退出条件的计数。 */
+  /**
+   * 包装事件接收方：{@code file_stored} 和 {@code association} 事件会更新退出条件的计数；本机发起的
+   * {@code association}（{@code outbound: true}，如存储承诺回报）不计入。{@code commit_request}、
+   * {@code commit_report}、{@code mpps_received} 只刷新空闲计时。
+   */
   public static EventSink counting(ScpExitCondition cond, EventSink downstream) {
     return e -> {
       switch (e.event()) {
         case "file_stored" -> cond.onFileStored();
-        case "association" -> cond.onAssociationClosed();
+        case "association" -> {
+          if (!Boolean.TRUE.equals(e.data().get("outbound"))) {
+            cond.onAssociationClosed();
+          }
+        }
+        case "commit_request", "commit_report", "mpps_received" -> cond.onActivity();
         default -> { }
       }
       downstream.emit(e);

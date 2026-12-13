@@ -4,20 +4,29 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.dcmknife.core.config.AppPaths;
+import io.dcmknife.core.config.Node;
+import io.dcmknife.core.config.NodeStore;
+import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.DiagnosisStore;
 import io.dcmknife.core.event.KnifeEvent;
+import io.dcmknife.core.scp.ScpExitCondition;
+import io.dcmknife.core.scp.ScpRunner;
+import io.dcmknife.core.scp.ScpSummary;
 import io.dcmknife.core.scp.StorageScp;
 import io.dcmknife.core.scp.StorageScpOptions;
 import io.dcmknife.testing.TestDicom;
 import io.dcmknife.testing.TestScp;
 import io.dcmknife.testing.TestSender;
+import java.net.ServerSocket;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.UID;
@@ -31,12 +40,24 @@ class CommitScpIT {
   final List<AutoCloseable> closeables = new ArrayList<>();
   StorageScp scp;
 
-  StorageScp start(CommitOptions commit) {
+  AppPaths paths() {
+    return AppPaths.resolve(t.resolve("home"), null);
+  }
+
+  StorageScp create(CommitOptions commit) {
     var opts = new StorageScpOptions("STORESCP", "127.0.0.1", TestScp.freePort(), t.resolve("recv"), Set.of(),
         Set.of(), Set.of(), null, commit);
-    scp = new StorageScp(opts, events::add, new DiagnosisStore(AppPaths.resolve(t.resolve("home"), null)));
-    scp.start();
+    scp = new StorageScp(opts, events::add, new DiagnosisStore(paths()), null, new NodeStore(paths()));
     return scp;
+  }
+
+  StorageScp start(CommitOptions commit) {
+    create(commit).start();
+    return scp;
+  }
+
+  static CommitOptions commit(CommitOptions.ReplyMode mode, String replyTo, Integer replyPort, Duration delay) {
+    return new CommitOptions(true, mode, replyTo, replyPort, CommitFaults.NONE, delay);
   }
 
   @AfterEach
@@ -134,6 +155,177 @@ class CommitScpIT {
         List.of(new CommitItem(UID.CTImageStorage, "1.2.3")), 0));
     assertThat(named("scp_started")).singleElement()
         .satisfies(e -> assertThat(e.data()).doesNotContainKey("commit"));
+  }
+
+  @Test
+  void newModeReportsOnSeparateAssociation() throws Exception {
+    var scu = scu("MODALITY");
+    int listen = scu.listen();
+    start(commit(CommitOptions.ReplyMode.NEW, "MODALITY@127.0.0.1:" + listen, null, Duration.ZERO));
+    List<CommitItem> items = sendImages(2);
+
+    assertThat(scu.request(scp.port(), "STORESCP", TestDicom.newUid(), items, 0)).isZero();
+
+    var report = scu.awaitReport(10_000);
+    assertThat(report).isNotNull();
+    assertThat(report.newAssociation()).isTrue();
+    assertThat(report.fromAet()).isEqualTo("STORESCP");
+    assertThat(report.succeeded()).isEqualTo(2);
+    awaitEvent("commit_report", 1);
+    assertThat(named("commit_report")).singleElement().satisfies(e -> assertThat(e.data())
+        .containsEntry("mode", "new").containsEntry("ok", true)
+        .containsEntry("destination", "MODALITY@127.0.0.1:" + listen));
+    awaitOutbound();
+  }
+
+  void awaitOutbound() throws InterruptedException {
+    for (int i = 0; i < 200 && outbound().isEmpty(); i++) {
+      Thread.sleep(25);
+    }
+    assertThat(outbound()).singleElement().satisfies(e -> {
+      var report = (AssociationReport) e.data().get("report");
+      assertThat(report.direction()).isEqualTo(AssociationReport.Direction.OUTBOUND);
+    });
+  }
+
+  List<KnifeEvent> outbound() {
+    return named("association").stream().filter(e -> Boolean.TRUE.equals(e.data().get("outbound"))).toList();
+  }
+
+  @Test
+  void autoFallsBackToNewAssociationWhenRequesterClosed() throws Exception {
+    var scu = scu("MODALITY");
+    int listen = scu.listen();
+    start(commit(CommitOptions.ReplyMode.AUTO, null, listen, Duration.ofSeconds(1)));
+    List<CommitItem> items = sendImages(1);
+
+    assertThat(scu.request(scp.port(), "STORESCP", TestDicom.newUid(), items, 0)).isZero();
+
+    var report = scu.awaitReport(10_000);
+    assertThat(report).isNotNull();
+    assertThat(report.newAssociation()).isTrue();
+    assertThat(report.eventTypeId()).isEqualTo(1);
+    awaitEvent("commit_report", 1);
+    assertThat(named("commit_report").getFirst().data()).containsEntry("mode", "new").containsEntry("ok", true);
+  }
+
+  @Test
+  void replyTargetFromNodesByCallingAet() throws Exception {
+    var scu = scu("MODALITY");
+    int listen = scu.listen();
+    new NodeStore(paths()).add(new Node("ct1", "MODALITY", "127.0.0.1", listen, false, null, null), false);
+    start(commit(CommitOptions.ReplyMode.NEW, null, null, Duration.ZERO));
+
+    scu.request(scp.port(), "STORESCP", TestDicom.newUid(), sendImages(1), 0);
+
+    assertThat(scu.awaitReport(10_000)).isNotNull();
+    awaitEvent("commit_report", 1);
+    assertThat(named("commit_report").getFirst().data()).containsEntry("ok", true)
+        .containsEntry("destination", "MODALITY@127.0.0.1:" + listen);
+  }
+
+  @Test
+  void noReplyTargetGivesChineseDiagnosis() throws Exception {
+    start(commit(CommitOptions.ReplyMode.NEW, null, null, Duration.ZERO));
+
+    scu("MODALITY").request(scp.port(), "STORESCP", TestDicom.newUid(), sendImages(1), 0);
+
+    awaitEvent("commit_report", 1);
+    assertThat(named("commit_report")).singleElement().satisfies(e -> {
+      assertThat(e.data()).containsEntry("ok", false).containsEntry("mode", "new");
+      assertThat((String) e.data().get("diagnosis")).contains("--commit-reply-to").containsPattern("\\p{IsHan}");
+    });
+    assertThat(scp.summary().commitReportsFailed()).isEqualTo(1);
+  }
+
+  @Test
+  void unreachableReplyTargetGivesDiagnosis() throws Exception {
+    start(commit(CommitOptions.ReplyMode.NEW, "MODALITY@127.0.0.1:" + TestScp.freePort(), null, Duration.ZERO));
+
+    scu("MODALITY").request(scp.port(), "STORESCP", TestDicom.newUid(), sendImages(1), 0);
+
+    awaitEvent("commit_report", 1);
+    assertThat(named("commit_report")).singleElement().satisfies(e -> {
+      assertThat(e.data()).containsEntry("ok", false);
+      assertThat((String) e.data().get("diagnosis")).containsPattern("\\p{IsHan}");
+    });
+  }
+
+  @Test
+  void outboundAssociationNotCounted() throws Exception {
+    var scu = scu("MODALITY");
+    int listen = scu.listen();
+    var cond = new ScpExitCondition(null, 2, null, Duration.ofSeconds(4));
+    var runner = new ScpRunner();
+    var sink = ScpRunner.counting(cond, events::add);
+    // 事件经过 counting 包装，出站关联的事件也会到达退出条件
+    var opts = new StorageScpOptions("STORESCP", "127.0.0.1", TestScp.freePort(), t.resolve("recv"), Set.of(),
+        Set.of(), Set.of(), null, commit(CommitOptions.ReplyMode.NEW, "MODALITY@127.0.0.1:" + listen, null,
+        Duration.ZERO));
+    scp = new StorageScp(opts, sink, new DiagnosisStore(paths()), null, new NodeStore(paths()));
+    StorageScp s = scp;
+    CompletableFuture<ScpSummary> run = CompletableFuture.supplyAsync(
+        () -> runner.runUntil(List.of(s), cond, sink, List.of()));
+    for (int i = 0; i < 200 && s.port() == 0; i++) {
+      Thread.sleep(25);
+    }
+    Thread.sleep(200);
+
+    scu.request(s.port(), "STORESCP", TestDicom.newUid(), List.of(new CommitItem(UID.CTImageStorage, "1.2.3")), 0);
+    assertThat(scu.awaitReport(10_000)).isNotNull();
+
+    ScpSummary summary = run.get(15, TimeUnit.SECONDS);
+    assertThat(summary.exitReason()).isEqualTo(ScpExitCondition.DURATION);
+    assertThat(summary.associations()).isEqualTo(1);
+    assertThat(summary.commitRequests()).isEqualTo(1);
+    scp = null;
+  }
+
+  @Test
+  void stopWaitsForPendingReport() throws Exception {
+    var scu = scu("MODALITY");
+    int listen = scu.listen();
+    start(commit(CommitOptions.ReplyMode.NEW, "MODALITY@127.0.0.1:" + listen, null, Duration.ofSeconds(2)));
+    List<CommitItem> items = sendImages(1);
+    scu.request(scp.port(), "STORESCP", TestDicom.newUid(), items, 0);
+    awaitEvent("commit_request", 1);
+
+    long t0 = System.nanoTime();
+    scp.stop();
+    scp = null;
+
+    assertThat(scu.awaitReport(1_000)).isNotNull();
+    assertThat((System.nanoTime() - t0) / 1_000_000).isGreaterThanOrEqualTo(1_500);
+    assertThat(named("commit_report")).singleElement()
+        .satisfies(e -> assertThat(e.data()).containsEntry("ok", true));
+  }
+
+  @Test
+  void stopWaitsForPendingReportThenRecordsFailure() throws Exception {
+    // 只接受 TCP、从不回应关联请求的目标：回报卡在建立关联上，停止时到限即记为失败
+    try (var blackhole = new ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())) {
+      Duration saved = CommitService.stopExtra;
+      CommitService.stopExtra = Duration.ofMillis(500);
+      try {
+        start(commit(CommitOptions.ReplyMode.NEW, "MODALITY@127.0.0.1:" + blackhole.getLocalPort(), null,
+            Duration.ofSeconds(1)));
+        scu("MODALITY").request(scp.port(), "STORESCP", TestDicom.newUid(), sendImages(1), 0);
+        awaitEvent("commit_request", 1);
+
+        long t0 = System.nanoTime();
+        scp.stop();
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        scp = null;
+
+        assertThat(ms).isLessThan(1_000 + 500 + 3_000 + 1_000);
+        assertThat(named("commit_report")).singleElement().satisfies(e -> {
+          assertThat(e.data()).containsEntry("ok", false);
+          assertThat((String) e.data().get("diagnosis")).contains("服务停止前未能发出回报");
+        });
+      } finally {
+        CommitService.stopExtra = saved;
+      }
+    }
   }
 
   @Test

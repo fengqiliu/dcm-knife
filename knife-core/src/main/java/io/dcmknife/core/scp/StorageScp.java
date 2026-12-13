@@ -1,12 +1,15 @@
 package io.dcmknife.core.scp;
 
+import io.dcmknife.core.config.NodeStore;
 import io.dcmknife.core.diag.DiagnosisStore;
 import io.dcmknife.core.diag.StatusExplainer;
 import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.qr.QrIndex;
 import io.dcmknife.core.stgcmt.CommitLookup;
 import io.dcmknife.core.stgcmt.CommitService;
+import io.dcmknife.core.stgcmt.ReplyTargets;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Map;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
@@ -40,6 +43,15 @@ public final class StorageScp extends ScpBase {
 
   /** @param index 收图后同步写入的 QR 索引，null 表示不写 */
   public StorageScp(StorageScpOptions opts, EventSink events, DiagnosisStore store, QrIndex index) {
+    this(opts, events, store, index, null);
+  }
+
+  /**
+   * @param index 收图后同步写入的 QR 索引，null 表示不写
+   * @param nodes 存储承诺新开关联回报时查找目标的节点表，null 表示不查
+   */
+  public StorageScp(StorageScpOptions opts, EventSink events, DiagnosisStore store, QrIndex index,
+      NodeStore nodes) {
     super("dcmknife-storescp", opts.aet(), opts.bindHost(), opts.port(), opts.acceptCallingAets(), events, store);
     this.opts = opts;
     this.index = index;
@@ -58,7 +70,9 @@ public final class StorageScp extends ScpBase {
       ae.addTransferCapability(new TransferCapability(null, UID.StorageCommitmentPushModel,
           TransferCapability.Role.SCP, UID.ImplicitVRLittleEndian, UID.ExplicitVRLittleEndian));
       CommitLookup lookup = index == null ? received : CommitLookup.index(index, opts.dir());
-      commit = new CommitService(opts.commit(), lookup, events);
+      commit = new CommitService(opts.commit(), lookup, events,
+          new ReplyTargets(opts.commit().replyTo(), opts.commit().replyPort(), nodes), opts.aet(), store,
+          this::onOutboundReport);
       registry.addDicomService(commit);
     } else {
       commit = null;
@@ -73,6 +87,23 @@ public final class StorageScp extends ScpBase {
       m.put("commit", true);
     }
     return m;
+  }
+
+  @Override
+  protected Duration pendingWorkGrace() {
+    return commit == null ? super.pendingWorkGrace() : commit.stopGrace();
+  }
+
+  @Override
+  protected boolean hasPendingWork() {
+    return commit != null && commit.hasPending();
+  }
+
+  @Override
+  protected void abandonPendingWork() {
+    if (commit != null) {
+      commit.abandonPending();
+    }
   }
 
   @Override

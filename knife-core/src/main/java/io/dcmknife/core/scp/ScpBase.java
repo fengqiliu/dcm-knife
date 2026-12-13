@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.net.BindException;
 import java.net.ServerSocket;
 import java.security.GeneralSecurityException;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -120,20 +121,55 @@ public abstract class ScpBase implements Startable {
     events.emit(KnifeEvent.of("scp_started", data));
   }
 
-  /** 停止监听；正在进行的关联最多再等 {@value #STOP_GRACE_MS} 毫秒，以便收尾并保存诊断报告。 */
+  /**
+   * 停止监听；先等已接受的后台工作（如存储承诺回报）做完，最多 {@link #pendingWorkGrace()}，到限仍未做完的交给
+   * {@link #abandonPendingWork()}；再等正在进行的关联最多 {@value #STOP_GRACE_MS} 毫秒，以便收尾并保存诊断报告。
+   */
   @Override
   public void stop() {
     device.unbindConnections();
+    long workDeadline = System.nanoTime() + pendingWorkGrace().toNanos();
+    while (hasPendingWork() && System.nanoTime() < workDeadline && pause()) {
+      // 等待后台工作
+    }
+    if (hasPendingWork()) {
+      abandonPendingWork();
+    }
     long deadline = System.nanoTime() + STOP_GRACE_MS * 1_000_000L;
-    while (pendingReports.get() > 0 && System.nanoTime() < deadline) {
-      try {
-        Thread.sleep(20);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        break;
-      }
+    while (pendingReports.get() > 0 && System.nanoTime() < deadline && pause()) {
+      // 等待关联收尾
     }
     stopExecutors();
+  }
+
+  private static boolean pause() {
+    try {
+      Thread.sleep(20);
+      return true;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  /** 停止时等待后台工作的上限；默认与等待关联收尾相同。 */
+  protected Duration pendingWorkGrace() {
+    return Duration.ofMillis(STOP_GRACE_MS);
+  }
+
+  /** 是否还有已接受、尚未做完的后台工作。 */
+  protected boolean hasPendingWork() {
+    return false;
+  }
+
+  /** 停止时到限仍未做完的后台工作：记录为失败。之后线程池会被关闭。 */
+  protected void abandonPendingWork() {}
+
+  /** 本机为本服务发起的关联（如存储承诺回报）：发出 {@code outbound: true} 的 {@code association} 事件，不计入关联数。 */
+  protected void onOutboundReport(AssociationReport report) {
+    Map<String, Object> d = data("report", report);
+    d.put("outbound", true);
+    events.emit(KnifeEvent.of("association", d));
   }
 
   @Override

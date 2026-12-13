@@ -1,9 +1,12 @@
 package io.dcmknife.core.stgcmt;
 
+import io.dcmknife.core.diag.AssociationReport;
+import io.dcmknife.core.diag.DiagnosisStore;
 import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.event.KnifeEvent;
 import java.io.IOException;
 import java.net.Socket;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,6 +16,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Sequence;
 import org.dcm4che3.data.Tag;
@@ -37,19 +41,52 @@ public final class CommitService extends AbstractDicomService {
   private static final Logger LOG = LoggerFactory.getLogger(CommitService.class);
   /** Storage Commitment Push Model 的固定 SOP 实例 UID。 */
   public static final String INSTANCE_UID = UID.StorageCommitmentPushModelInstance;
+  /** 停止时在 {@code --commit-delay} 之外再等的时间；测试中可以调小。 */
+  static volatile Duration stopExtra = Duration.ofSeconds(15);
 
   private final CommitOptions opts;
   private final CommitLookup lookup;
   private final EventSink events;
+  private final ReplyTargets targets;
+  private final String localAet;
+  private final DiagnosisStore store;
+  private final Consumer<AssociationReport> outbound;
   private final AtomicInteger requests = new AtomicInteger();
   private final AtomicInteger reportsFailed = new AtomicInteger();
   private final Set<Job> pending = ConcurrentHashMap.newKeySet();
 
-  public CommitService(CommitOptions opts, CommitLookup lookup, EventSink events) {
+  /**
+   * @param targets 新开关联回报的目标
+   * @param localAet 新开关联时本机的 AE
+   * @param store 新开关联的诊断报告保存位置，null 表示不保存
+   * @param outbound 新开关联的诊断报告（服务停止后到达的不再转交）
+   */
+  public CommitService(CommitOptions opts, CommitLookup lookup, EventSink events, ReplyTargets targets,
+      String localAet, DiagnosisStore store, Consumer<AssociationReport> outbound) {
     super(UID.StorageCommitmentPushModel);
     this.opts = opts;
     this.lookup = lookup;
     this.events = events == null ? EventSink.NOOP : events;
+    this.targets = targets;
+    this.localAet = localAet;
+    this.store = store;
+    this.outbound = outbound == null ? r -> {} : outbound;
+  }
+
+  /** 停止时等待回报的上限：{@code --commit-delay} 加 15 秒。 */
+  public Duration stopGrace() {
+    return opts.delay().plus(stopExtra);
+  }
+
+  public boolean hasPending() {
+    return !pending.isEmpty();
+  }
+
+  /** 停止时到限仍未发出的回报：各记一条 {@code ok: false} 的 {@code commit_report}。 */
+  public void abandonPending() {
+    for (Job job : List.copyOf(pending)) {
+      job.finish(false, modeName(job.as), null, "服务停止前未能发出回报", job.outcome);
+    }
   }
 
   public int requests() {
@@ -146,7 +183,7 @@ public final class CommitService extends AbstractDicomService {
         return;
       }
       if (opts.reply() == CommitOptions.ReplyMode.NEW || !open) {
-        finish(false, "new", null, "暂不支持新开关联回报", outcome);
+        reportOnNewAssociation();
         return;
       }
       int eventType = outcome.failed().isEmpty() ? 1 : 2;
@@ -164,6 +201,24 @@ public final class CommitService extends AbstractDicomService {
       } catch (IOException e) {
         finish(false, "same", describe(as), "在原关联上发送承诺结果失败：" + e.getMessage(), outcome);
       }
+    }
+
+    void reportOnNewAssociation() throws InterruptedException {
+      Socket s = as.getSocket();
+      String host = s == null || s.getInetAddress() == null ? null : s.getInetAddress().getHostAddress();
+      ReplyTargets.Target target = (targets == null ? new ReplyTargets(null, null, null) : targets)
+          .resolve(as.getRemoteAET(), host);
+      if (target.node() == null) {
+        finish(false, "new", null, target.diagnosis(), outcome);
+        return;
+      }
+      var sender = new ReportSender(localAet, store, r -> {
+        if (!done.get()) {
+          outbound.accept(r);
+        }
+      });
+      ReportSender.SendResult r = sender.send(target.node(), tx, outcome);
+      finish(r.ok(), "new", r.destination(), r.diagnosis(), outcome);
     }
 
     void finish(boolean ok, String mode, String destination, String diagnosis, CommitOutcome result) {
