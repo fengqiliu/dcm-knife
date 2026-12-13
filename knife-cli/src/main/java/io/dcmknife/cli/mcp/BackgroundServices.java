@@ -25,6 +25,22 @@ import java.util.concurrent.TimeoutException;
 final class BackgroundServices {
   static final int EVENT_LIMIT = 200;
   static final long STOP_WAIT_SECONDS = 30;
+
+  /** stop 的等待上限：30 秒；scp store 带 commit_delay（--commit-delay）时再加上它（回报要等延迟结束后才发）。 */
+  static long stopWaitSeconds(JsonNode arguments) {
+    JsonNode delay = arguments == null ? null : arguments.get("commit_delay");
+    long extra = 0;
+    if (delay != null && delay.isNumber()) {
+      extra = delay.asLong();
+    } else if (delay != null && delay.isTextual()) {
+      try {
+        extra = Long.parseLong(delay.asText().strip());
+      } catch (NumberFormatException e) {
+        extra = 0;
+      }
+    }
+    return STOP_WAIT_SECONDS + Math.max(0, extra);
+  }
   private static final long START_WAIT_SECONDS = 10;
   private static final List<String> TYPES = List.of("store", "mwl", "qr");
 
@@ -38,6 +54,8 @@ final class BackgroundServices {
     final Deque<ObjectNode> events = new ArrayDeque<>();
     final CompletableFuture<Integer> started = new CompletableFuture<>();
     final CompletableFuture<ObjectNode> finished = new CompletableFuture<>();
+    /** stop 和 closeAll 的等待上限（秒）。 */
+    long stopWaitSeconds = STOP_WAIT_SECONDS;
     long total;
     /** 是否有事件在接收时被遮蔽过；status 据此在 _meta 中标记。 */
     boolean masked;
@@ -174,6 +192,7 @@ final class BackgroundServices {
         return failed(running(current), CommandTools.failure("scp", denied.get()));
       }
       service = new Service();
+      service.stopWaitSeconds = stopWaitSeconds(arguments);
       services.put(type, service);
       Service s = service;
       Thread t = new Thread(() -> {
@@ -236,10 +255,10 @@ final class BackgroundServices {
     }
     s.stop.stop();
     try {
-      return tools.result(s.finished.get(STOP_WAIT_SECONDS, TimeUnit.SECONDS).deepCopy());
+      return tools.result(s.finished.get(s.stopWaitSeconds, TimeUnit.SECONDS).deepCopy());
     } catch (TimeoutException e) {
       return tools.result(CommandTools.failure("scp", io.dcmknife.core.result.ErrorCode.INTERNAL_ERROR,
-          "scp " + type + " 在 " + STOP_WAIT_SECONDS + " 秒内没有停止"));
+          "scp " + type + " 在 " + s.stopWaitSeconds + " 秒内没有停止"));
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new McpError(McpError.INTERNAL_ERROR, "等待停止时被中断");
@@ -276,14 +295,15 @@ final class BackgroundServices {
     return new ToolResult(copy, error, meta);
   }
 
-  /** 停止全部后台服务并等待结束（每个最长 30 秒）。 */
+  /** 停止全部后台服务并等待结束（最长 30 秒，有 --commit-delay 时再加上它）。 */
   void closeAll() {
     List<Service> running;
     synchronized (this) {
       running = services.values().stream().filter(s -> !s.finished.isDone()).toList();
     }
     running.forEach(s -> s.stop.stop());
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(STOP_WAIT_SECONDS);
+    long wait = running.stream().mapToLong(s -> s.stopWaitSeconds).max().orElse(STOP_WAIT_SECONDS);
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(wait);
     for (Service s : running) {
       try {
         s.finished.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);

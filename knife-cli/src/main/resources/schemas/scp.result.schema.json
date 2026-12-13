@@ -119,6 +119,31 @@
           "items": {
             "$ref": "#/$defs/message"
           }
+        },
+        "commitRequests": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "收到的存储承诺请求数（scp store 启用存储承诺时）"
+        },
+        "commitReportsFailed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "没能发出或没被设备接受的承诺回报数"
+        },
+        "mppsCreated": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "接受的 MPPS N-CREATE 数（scp mwl 启用 MPPS 时）"
+        },
+        "mppsSet": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "接受的 MPPS N-SET 数"
+        },
+        "mppsRejected": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "拒绝的 MPPS N-CREATE/N-SET 数"
         }
       },
       "additionalProperties": false

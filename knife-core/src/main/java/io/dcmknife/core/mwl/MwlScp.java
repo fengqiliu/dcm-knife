@@ -4,8 +4,11 @@ import io.dcmknife.core.dicom.AttributesJson;
 import io.dcmknife.core.diag.DiagnosisStore;
 import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.event.KnifeEvent;
+import io.dcmknife.core.mpps.MppsService;
+import io.dcmknife.core.mpps.MppsStore;
 import io.dcmknife.core.result.KnifeException;
 import io.dcmknife.core.scp.ScpBase;
+import io.dcmknife.core.scp.ScpSummary;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -22,10 +25,14 @@ import org.dcm4che3.net.service.BasicQueryTask;
 import org.dcm4che3.net.service.DicomServiceException;
 import org.dcm4che3.net.service.QueryTask;
 
-/** 由 JSON/CSV 文件驱动的 Modality Worklist SCP。每次查询发出 {@code mwl_query} 事件。 */
+/**
+ * 由 JSON/CSV 文件驱动的 Modality Worklist SCP。每次查询发出 {@code mwl_query} 事件。默认同时接收 MPPS
+ * （N-CREATE/N-SET），保存到 MPPS 目录并与工作列表对照，发出 {@code mpps_received} 事件。
+ */
 public final class MwlScp extends ScpBase {
   private final MwlScpOptions opts;
   private final WorklistSource source;
+  private final MppsService mpps;
 
   public MwlScp(MwlScpOptions opts, EventSink events, DiagnosisStore store) {
     super("dcmknife-mwlscp", opts.aet(), opts.bindHost(), opts.port(), opts.acceptCallingAets(), events, store);
@@ -34,6 +41,15 @@ public final class MwlScp extends ScpBase {
     ae.addTransferCapability(new TransferCapability(null, UID.ModalityWorklistInformationModelFind,
         TransferCapability.Role.SCP, "*"));
     registry.addDicomService(new FindService());
+    if (opts.mpps()) {
+      ae.addTransferCapability(new TransferCapability(null, UID.ModalityPerformedProcedureStep,
+          TransferCapability.Role.SCP, UID.ImplicitVRLittleEndian, UID.ExplicitVRLittleEndian));
+      mpps = new MppsService(new MppsStore(opts.mppsDir()), source::entries, events);
+      registry.addDicomService(mpps);
+    } else {
+      mpps = null;
+      refuseSopClass(UID.ModalityPerformedProcedureStep);
+    }
   }
 
   @Override
@@ -44,7 +60,18 @@ public final class MwlScp extends ScpBase {
 
   @Override
   protected Map<String, Object> startedData() {
-    return data("data", opts.dataFile().toString());
+    Map<String, Object> m = data("data", opts.dataFile().toString());
+    if (mpps != null) {
+      m.put("mpps", true);
+      m.put("mppsDir", opts.mppsDir().toString());
+    }
+    return m;
+  }
+
+  @Override
+  public ScpSummary summary() {
+    ScpSummary s = super.summary();
+    return mpps == null ? s : s.withMpps(mpps.created(), mpps.set(), mpps.rejected());
   }
 
   private final class FindService extends BasicCFindSCP {

@@ -35,6 +35,18 @@
         "indexed": {
           "type": "integer",
           "minimum": 0
+        },
+        "commit": {
+          "type": "boolean",
+          "description": "scp store 启用了存储承诺（Storage Commitment Push Model SCP）"
+        },
+        "mpps": {
+          "type": "boolean",
+          "description": "scp mwl 启用了 MPPS 接收"
+        },
+        "mppsDir": {
+          "type": "string",
+          "description": "MPPS 的保存目录"
         }
       },
       "required": [
@@ -60,6 +72,10 @@
             "outcome",
             "timings"
           ]
+        },
+        "outbound": {
+          "type": "boolean",
+          "description": "本机为服务发起的关联（如存储承诺回报），不计入关联数和退出条件"
         }
       },
       "required": [
@@ -253,7 +269,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Query/Retrieve Level；为 null 时 jsonl 中省略该字段"
         },
         "keys": {
           "type": "object"
@@ -266,7 +283,6 @@
       "required": [
         "callingAet",
         "model",
-        "level",
         "keys",
         "matches"
       ],
@@ -293,7 +309,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "C-MOVE 的目标 AE；为 null 时 jsonl 中省略该字段"
         },
         "instances": {
           "type": "integer",
@@ -318,12 +335,303 @@
       "required": [
         "callingAet",
         "op",
-        "destination",
         "instances",
         "completed",
         "failed",
         "warning",
         "canceled"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "commit_request"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "callingAet": {
+          "type": "string"
+        },
+        "transactionUid": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "请求中的 Transaction UID；为 null 时 jsonl 中省略该字段"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "pattern": "^0x[0-9A-F]{4}$",
+          "description": "请求无效时回给对方的状态；有效请求没有此字段"
+        },
+        "diagnosis": {
+          "type": "string",
+          "description": "请求无效时的中文原因"
+        }
+      },
+      "required": [
+        "callingAet",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "commit_report"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "transactionUid": {
+          "type": "string"
+        },
+        "succeeded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failures": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "required": [
+              "sopInstanceUid",
+              "sopClassUid",
+              "reason",
+              "reasonText"
+            ],
+            "properties": {
+              "sopInstanceUid": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sopClassUid": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "pattern": "^0x[0-9A-F]{4}$"
+              },
+              "reasonText": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "failuresTruncated": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "same",
+            "new"
+          ]
+        },
+        "destination": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "回报对象 AE@主机:端口；没能确定目标时为 null（jsonl 中省略该字段）"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "diagnosis": {
+          "type": "string",
+          "description": "回报失败时的中文原因和建议"
+        }
+      },
+      "required": [
+        "transactionUid",
+        "succeeded",
+        "failed",
+        "failures",
+        "failuresTruncated",
+        "mode",
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "mpps_received"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "create",
+            "set"
+          ]
+        },
+        "sopInstanceUid": {
+          "type": "string"
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "处理后的 Performed Procedure Step Status；为 null 时 jsonl 中省略该字段"
+        },
+        "callingAet": {
+          "type": "string"
+        },
+        "responseStatus": {
+          "type": "string",
+          "pattern": "^0x[0-9A-F]{4}$"
+        },
+        "messageZh": {
+          "type": "string",
+          "description": "被拒绝时的中文原因"
+        },
+        "worklistMatch": {
+          "type": "object",
+          "required": [
+            "matched"
+          ],
+          "properties": {
+            "matched": {
+              "type": "boolean"
+            },
+            "by": {
+              "enum": [
+                "accessionNumber",
+                "scheduledProcedureStepId",
+                "studyInstanceUid",
+                null
+              ]
+            },
+            "accessionNumber": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "patientId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "patientName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "与工作列表的对照；值为 null 的字段在 jsonl 中省略"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "level",
+              "code",
+              "messageZh"
+            ],
+            "properties": {
+              "level": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "code": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]*$"
+              },
+              "messageZh": {
+                "type": "string",
+                "minLength": 1,
+                "description": "中文说明，不含患者信息等具体值"
+              },
+              "patientId": {
+                "type": "object",
+                "description": "患者 ID 与工作列表不一致时两边的值（字段名与患者信息字段同名，MCP 返回时遮蔽）",
+                "required": [
+                  "mpps",
+                  "worklist"
+                ],
+                "properties": {
+                  "mpps": {
+                    "type": "string"
+                  },
+                  "worklist": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "patientName": {
+                "type": "object",
+                "description": "患者姓名 与工作列表不一致时两边的值（字段名与患者信息字段同名，MCP 返回时遮蔽）",
+                "required": [
+                  "mpps",
+                  "worklist"
+                ],
+                "properties": {
+                  "mpps": {
+                    "type": "string"
+                  },
+                  "worklist": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "studyInstanceUid": {
+                "type": "object",
+                "description": "Study Instance UID 与工作列表不一致时两边的值（字段名与患者信息字段同名，MCP 返回时遮蔽）",
+                "required": [
+                  "mpps",
+                  "worklist"
+                ],
+                "properties": {
+                  "mpps": {
+                    "type": "string"
+                  },
+                  "worklist": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "op",
+        "sopInstanceUid",
+        "callingAet",
+        "responseStatus",
+        "findings"
       ],
       "additionalProperties": false
     }

@@ -39,6 +39,11 @@ public final class ScpExitCondition {
     lastActivity = Instant.now();
   }
 
+  /** 存储承诺、MPPS 等活动：只刷新空闲计时，不计入文件数和关联数。 */
+  public void onActivity() {
+    lastActivity = Instant.now();
+  }
+
   /** 已满足的退出原因。 */
   public Optional<String> reached(Instant now) {
     if (maxFiles != null && files.get() >= maxFiles) {

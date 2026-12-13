@@ -175,6 +175,25 @@ class BackgroundServicesTest {
   }
 
   @Test
+  void mppsDirOutsideRootIsRejected() throws Exception {
+    CliHarness.withHome(home).run("scp", "mwl", "--init-sample");
+    ToolResult r = call("scp_mwl_start", "{\"port\":\"0\",\"bind\":\"127.0.0.1\",\"mpps_dir\":\""
+        + CommandToolsTest.json(outside.resolve("mpps")) + "\"}");
+    assertThat(r.isError()).isTrue();
+    assertThat(r.structured().at("/result/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+    assertThat(r.structured().at("/result/error/message").asText()).contains("允许");
+    assertThat(call("scp_mwl_status", "{}").structured().path("running").asBoolean()).isFalse();
+  }
+
+  @Test
+  void stopWaitGrowsWithCommitDelay() throws Exception {
+    assertThat(BackgroundServices.stopWaitSeconds(M.readTree("{}"))).isEqualTo(30);
+    assertThat(BackgroundServices.stopWaitSeconds(M.readTree("{\"commit_delay\":\"20\"}"))).isEqualTo(50);
+    assertThat(BackgroundServices.stopWaitSeconds(M.readTree("{\"commit_delay\":7}"))).isEqualTo(37);
+    assertThat(BackgroundServices.stopWaitSeconds(M.readTree("{\"commit_delay\":\"x\"}"))).isEqualTo(30);
+  }
+
+  @Test
   void startFailureIsReturnedAsTheCommandError() throws Exception {
     try (var socket = new java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))) {
       ToolResult r = call("scp_store_start", "{\"port\":\"" + socket.getLocalPort()

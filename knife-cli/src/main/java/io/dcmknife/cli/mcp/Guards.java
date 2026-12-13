@@ -35,7 +35,7 @@ final class Guards {
       Map.entry("store", Set.of("paths")),
       Map.entry("get", Set.of("output")),
       Map.entry("scp_store", Set.of("dir")),
-      Map.entry("scp_mwl", Set.of("data")),
+      Map.entry("scp_mwl", Set.of("data", "mpps_dir")),
       Map.entry("scp_qr", Set.of("dir")));
 
   private final Path home;

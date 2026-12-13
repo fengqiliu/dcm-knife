@@ -6,6 +6,7 @@ import io.dcmknife.cli.KnifeCommand;
 import io.dcmknife.cli.Runner;
 import io.dcmknife.cli.output.Format;
 import io.dcmknife.cli.text.ScpTextView;
+import io.dcmknife.core.config.NodeRef;
 import io.dcmknife.core.config.Settings;
 import io.dcmknife.core.config.SettingsStore;
 import io.dcmknife.core.diag.DiagnosisStore;
@@ -32,10 +33,14 @@ import io.dcmknife.core.scp.ScpSummary;
 import io.dcmknife.core.scp.Startable;
 import io.dcmknife.core.scp.StorageScp;
 import io.dcmknife.core.scp.StorageScpOptions;
+import io.dcmknife.core.stgcmt.CommitFaults;
+import io.dcmknife.core.stgcmt.CommitOptions;
+import io.dcmknife.core.stgcmt.CommitService;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -53,6 +58,10 @@ import picocli.CommandLine.ParentCommand;
         ScpCommand.Qr.class})
 public final class ScpCommand implements Callable<Integer> {
   static final String NAME = "scp";
+  /** 停止时等待承诺回报在 --commit-delay 之外的上限（取 core 的默认值）。 */
+  static final long COMMIT_STOP_EXTRA_MS = CommitService.Timing.DEFAULT.stopExtra().toMillis();
+  /** 启用存储承诺时在 stderr 输出的提示。 */
+  static final String COMMIT_WARNING = "设备收到成功的存储承诺后可能删除本地影像，测试时请确认设备的自动删除设置。";
 
   @ParentCommand KnifeCommand parent;
   @Mixin GlobalOptions global;
@@ -132,21 +141,109 @@ public final class ScpCommand implements Callable<Integer> {
     @Option(names = "--no-index", description = "收到的文件不写入 QR 索引（默认写入 data/index.db，供 scp qr 查询）")
     boolean noIndex;
 
+    @Option(names = "--no-commit", description = "不提供存储承诺（模拟不支持存储承诺的 PACS，表示上下文会被拒绝）")
+    boolean noCommit;
+
+    @Option(names = "--commit-reply", paramLabel = "<方式>", defaultValue = "auto",
+        description = "存储承诺结果的回报方式：auto（原关联还在就用原关联，否则新开关联，默认）、same（只用原关联）、"
+            + "new（总是新开关联）")
+    String commitReply;
+
+    @Option(names = "--commit-reply-to", paramLabel = "<节点名|AE@主机:端口>",
+        description = "新开关联回报的目标（默认按对方 Calling AE 查节点表，再用 --commit-reply-port）")
+    String commitReplyTo;
+
+    @Option(names = "--commit-reply-port", paramLabel = "<端口>",
+        description = "新开关联回报到请求方 IP 的这个端口（--commit-reply-to 和节点表都找不到时使用）")
+    Integer commitReplyPort;
+
+    @Option(names = "--commit-fail-uid", paramLabel = "<UID>", description = "故障模拟：这些实例一律回承诺失败，可重复")
+    List<String> commitFailUids = new ArrayList<>();
+
+    @Option(names = "--commit-fail-every", paramLabel = "<N>",
+        description = "故障模拟：每个承诺请求中第 N、2N、3N… 个实例回失败")
+    Integer commitFailEvery;
+
+    @Option(names = "--commit-fail-reason", paramLabel = "<状态码>",
+        description = "故障模拟的失败原因（默认 0x0110 Processing failure）")
+    String commitFailReason;
+
+    @Option(names = "--commit-delay", paramLabel = "<秒>",
+        description = "承诺结果就绪前等待的秒数（默认 0，最多 300），配合 auto 可测设备先断开、再新开关联回报")
+    Integer commitDelaySeconds;
+
     @Override
     public Integer call() {
       return Runner.execute(parent.context(), NAME, this::run, ScpTextView::summary);
     }
 
+    CommitOptions commitOptions() {
+      CommitOptions.ReplyMode mode = switch (commitReply == null ? "auto" : commitReply.strip()
+          .toLowerCase(Locale.ROOT)) {
+        case "auto" -> CommitOptions.ReplyMode.AUTO;
+        case "same" -> CommitOptions.ReplyMode.SAME;
+        case "new" -> CommitOptions.ReplyMode.NEW;
+        default -> throw new KnifeException(ErrorCode.INVALID_ARGUMENT,
+            "--commit-reply 只能是 auto、same 或 new，当前为 '" + commitReply + "'");
+      };
+      if (commitReplyTo != null) {
+        try {
+          NodeRef.parse(commitReplyTo);
+        } catch (KnifeException e) {
+          throw new KnifeException(ErrorCode.INVALID_ARGUMENT,
+              "--commit-reply-to 应为节点名或 AE@主机:端口：" + e.getMessage());
+        }
+      }
+      if (commitReplyPort != null && (commitReplyPort < 1 || commitReplyPort > 65535)) {
+        throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--commit-reply-port 必须在 1 到 65535 之间");
+      }
+      if (commitFailEvery != null && commitFailEvery <= 0) {
+        throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--commit-fail-every 必须大于 0");
+      }
+      if (commitDelaySeconds != null && commitDelaySeconds < 0) {
+        throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--commit-delay 不能为负数");
+      }
+      if (commitDelaySeconds != null && commitDelaySeconds > CommitOptions.MAX_DELAY_SECONDS) {
+        throw new KnifeException(ErrorCode.INVALID_ARGUMENT,
+            "--commit-delay 最多 " + CommitOptions.MAX_DELAY_SECONDS + " 秒");
+      }
+      int reason = commitFailReason == null ? CommitFaults.DEFAULT_REASON
+          : parseStatus("--commit-fail-reason", commitFailReason, "0x0110");
+      return new CommitOptions(!noCommit, mode, commitReplyTo, commitReplyPort,
+          new CommitFaults(new LinkedHashSet<>(commitFailUids), commitFailEvery, reason),
+          Duration.ofSeconds(commitDelaySeconds == null ? 0 : commitDelaySeconds));
+    }
+
     private CommandResult run(CommandContext ctx) {
       Settings settings = new SettingsStore(ctx.paths()).load();
+      CommitOptions commit = commitOptions();
+      if (commit.enabled() && commit.replyTo() != null) {
+        // 节点名在启动时就核对，不等到回报时才发现不存在
+        NodeRef ref = NodeRef.parse(commit.replyTo());
+        if (!ref.isAdHoc() && new NodeStore(ctx.paths()).find(ref.name()).isEmpty()) {
+          throw new KnifeException(ErrorCode.NODE_NOT_FOUND, ref.name())
+              .withHint("--commit-reply-to 指定的节点不在节点表中：用 dcmknife node add 添加，或改用 AE@主机:端口");
+        }
+      }
       var opts = new StorageScpOptions(aet == null ? settings.localAet() : aet, bind,
           port == null ? settings.storeScpPort() : checkPort(port), dir == null ? ctx.paths().received() : dir,
           new HashSet<>(acceptCalling), new HashSet<>(acceptSopClasses), new HashSet<>(acceptTs),
-          respondStatus == null ? null : parseStatus(respondStatus));
+          respondStatus == null ? null : parseStatus(respondStatus), commit);
+      if (commit.enabled()) {
+        ctx.err().println("提示：" + COMMIT_WARNING);
+        ctx.err().flush();
+      }
       ScpExitCondition cond = exit.condition();
       List<KnifeWarning> warnings = new CopyOnWriteArrayList<>();
       EventSink sink = ScpRunner.counting(cond,
           withFirewallCheck(baseSink(ctx), warnings, FirewallAdvisor::checkIfWindows));
+      if (commit.enabled() && (exit.maxFiles != null || exit.maxAssociations != null)) {
+        var w = new KnifeWarning("COMMIT_STOPS_AT_LIMIT", (exit.maxFiles != null ? "--max-files" : "--max-associations")
+            + " 到数后立即停止监听；多数设备在收图之后另开关联发存储承诺请求（N-ACTION），届时已收不到",
+            "测试存储承诺时改用 --idle-timeout 或 --duration 控制退出");
+        warnings.add(w);
+        sink.emit(KnifeEvent.of("warning", warningData(w)));
+      }
       QrIndex index = null;
       if (!noIndex) {
         try {
@@ -159,8 +256,9 @@ public final class ScpCommand implements Callable<Integer> {
         }
       }
       try {
-        var scp = new StorageScp(opts, sink, new DiagnosisStore(ctx.paths()), index);
-        ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings, ctx.stop());
+        var scp = new StorageScp(opts, sink, new DiagnosisStore(ctx.paths()), index, new NodeStore(ctx.paths()));
+        ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings, ctx.stop(),
+            commit.enabled() ? commit.delay().toMillis() + COMMIT_STOP_EXTRA_MS : 0);
         return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
       } finally {
         if (index != null) {
@@ -198,6 +296,12 @@ public final class ScpCommand implements Callable<Integer> {
     @Option(names = "--accept-calling", paramLabel = "<AE>", description = "只接受这些对方 AE，可重复")
     List<String> acceptCalling = new ArrayList<>();
 
+    @Option(names = "--no-mpps", description = "不接收 MPPS（模拟不支持 MPPS 的 RIS，表示上下文会被拒绝）")
+    boolean noMpps;
+
+    @Option(names = "--mpps-dir", paramLabel = "<目录>", description = "MPPS 的保存目录（默认 便携目录/data/mpps）")
+    Path mppsDir;
+
     @Override
     public Integer call() {
       return Runner.execute(parent.context(), NAME, this::run, (r, out) -> {
@@ -224,7 +328,8 @@ public final class ScpCommand implements Callable<Integer> {
       }
       Settings settings = new SettingsStore(ctx.paths()).load();
       var opts = new MwlScpOptions(aet == null ? settings.localAet() : aet, bind,
-          port == null ? settings.mwlScpPort() : checkPort(port), file, new HashSet<>(acceptCalling));
+          port == null ? settings.mwlScpPort() : checkPort(port), file, new HashSet<>(acceptCalling), !noMpps,
+          mppsDir == null ? ctx.paths().data().resolve("mpps") : mppsDir);
       ScpExitCondition cond = exit.condition();
       List<KnifeWarning> warnings = new CopyOnWriteArrayList<>();
       EventSink sink = ScpRunner.counting(cond,
@@ -353,8 +458,15 @@ public final class ScpCommand implements Callable<Integer> {
    */
   static ScpSummary runWithShutdownHook(List<Startable> scps, ScpExitCondition cond, EventSink sink,
       List<KnifeWarning> warnings, StopSignal stop) {
+    return runWithShutdownHook(scps, cond, sink, warnings, stop, 0);
+  }
+
+  /** {@code extraStopMs}：Ctrl+C 时在默认 10 秒之外再等的时间（如存储承诺的 --commit-delay）。 */
+  static ScpSummary runWithShutdownHook(List<Startable> scps, ScpExitCondition cond, EventSink sink,
+      List<KnifeWarning> warnings, StopSignal stop, long extraStopMs) {
     var runner = new ScpRunner();
-    Thread hook = new Thread(() -> runner.stop(ScpExitCondition.INTERRUPTED, 10_000), "dcmknife-scp-stop");
+    Thread hook = new Thread(() -> runner.stop(ScpExitCondition.INTERRUPTED, 10_000 + extraStopMs),
+        "dcmknife-scp-stop");
     Runtime.getRuntime().addShutdownHook(hook);
     Runnable unbind = stop.onStop(() -> runner.stop(ScpExitCondition.INTERRUPTED, 0));
     try {
@@ -377,6 +489,10 @@ public final class ScpCommand implements Callable<Integer> {
   }
 
   static int parseStatus(String text) {
+    return parseStatus("--respond-status", text, "0xA700");
+  }
+
+  static int parseStatus(String option, String text, String example) {
     String s = text.strip().toLowerCase(Locale.ROOT);
     try {
       int v = s.startsWith("0x") ? Integer.parseInt(s.substring(2), 16) : Integer.parseInt(s);
@@ -386,7 +502,7 @@ public final class ScpCommand implements Callable<Integer> {
       return v;
     } catch (NumberFormatException e) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT,
-          "--respond-status 应为 0x0000–0xFFFF 的状态码，如 0xA700");
+          option + " 应为 0x0000–0xFFFF 的状态码，如 " + example);
     }
   }
 }

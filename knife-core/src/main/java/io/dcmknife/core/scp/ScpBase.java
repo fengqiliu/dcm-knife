@@ -11,10 +11,12 @@ import java.io.IOException;
 import java.net.BindException;
 import java.net.ServerSocket;
 import java.security.GeneralSecurityException;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -22,11 +24,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.dcm4che3.data.UID;
 import org.dcm4che3.net.ApplicationEntity;
 import org.dcm4che3.net.Association;
+import org.dcm4che3.net.AssociationHandler;
 import org.dcm4che3.net.AssociationMonitor;
 import org.dcm4che3.net.Connection;
 import org.dcm4che3.net.Device;
 import org.dcm4che3.net.TransferCapability;
+import org.dcm4che3.net.pdu.AAssociateAC;
 import org.dcm4che3.net.pdu.AAssociateRJ;
+import org.dcm4che3.net.pdu.AAssociateRQ;
+import org.dcm4che3.net.pdu.PresentationContext;
+import org.dcm4che3.net.pdu.UserIdentityAC;
 import org.dcm4che3.net.service.BasicCEchoSCP;
 import org.dcm4che3.net.service.DicomServiceRegistry;
 import org.slf4j.Logger;
@@ -53,6 +60,8 @@ public abstract class ScpBase implements Startable {
   private final AtomicInteger failures = new AtomicInteger();
   /** 已接受、尚未关闭（报告还没生成）的关联数。 */
   private final AtomicInteger pendingReports = new AtomicInteger();
+  /** 即使传输能力中有 "*" 也要拒绝的 SOP 类（例如关闭的存储承诺）。 */
+  private final Set<String> refusedSopClasses = ConcurrentHashMap.newKeySet();
   private ExecutorService executor;
   private ScheduledExecutorService scheduled;
   private long startNanos;
@@ -76,6 +85,7 @@ public abstract class ScpBase implements Startable {
     ae.addConnection(conn);
     registry.addDicomService(new BasicCEchoSCP());
     device.setDimseRQHandler(registry);
+    device.setAssociationHandler(new RefusingHandler(refusedSopClasses));
     device.setAssociationMonitor(new CountingMonitor(new InboundReportMonitor(this::onReport), pendingReports));
   }
 
@@ -111,20 +121,60 @@ public abstract class ScpBase implements Startable {
     events.emit(KnifeEvent.of("scp_started", data));
   }
 
-  /** 停止监听；正在进行的关联最多再等 {@value #STOP_GRACE_MS} 毫秒，以便收尾并保存诊断报告。 */
+  /**
+   * 停止监听；先等已接受的后台工作（如存储承诺回报）做完，最多 {@link #pendingWorkGrace()}，到限仍未做完的交给
+   * {@link #abandonPendingWork()}；再等正在进行的关联最多 {@value #STOP_GRACE_MS} 毫秒，以便收尾并保存诊断报告。
+   */
   @Override
   public void stop() {
     device.unbindConnections();
+    long workDeadline = System.nanoTime() + pendingWorkGrace().toNanos();
+    while (hasPendingWork() && System.nanoTime() < workDeadline && pause()) {
+      // 等待后台工作
+    }
+    if (hasPendingWork()) {
+      abandonPendingWork();
+    }
     long deadline = System.nanoTime() + STOP_GRACE_MS * 1_000_000L;
-    while (pendingReports.get() > 0 && System.nanoTime() < deadline) {
-      try {
-        Thread.sleep(20);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        break;
-      }
+    while ((pendingReports.get() > 0 || hasClosingWork()) && System.nanoTime() < deadline && pause()) {
+      // 等待关联收尾
     }
     stopExecutors();
+  }
+
+  private static boolean pause() {
+    try {
+      Thread.sleep(20);
+      return true;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  /** 停止时等待后台工作的上限；默认与等待关联收尾相同。 */
+  protected Duration pendingWorkGrace() {
+    return Duration.ofMillis(STOP_GRACE_MS);
+  }
+
+  /** 是否还有已接受、尚未做完的后台工作。 */
+  protected boolean hasPendingWork() {
+    return false;
+  }
+
+  /** 被放弃的后台工作是否还在收尾（如中止关联后保存诊断报告）；停止时与关联收尾一起等待。 */
+  protected boolean hasClosingWork() {
+    return false;
+  }
+
+  /** 停止时到限仍未做完的后台工作：记录为失败。之后线程池会被关闭。 */
+  protected void abandonPendingWork() {}
+
+  /** 本机为本服务发起的关联（如存储承诺回报）：发出 {@code outbound: true} 的 {@code association} 事件，不计入关联数。 */
+  protected void onOutboundReport(AssociationReport report) {
+    Map<String, Object> d = data("report", report);
+    d.put("outbound", true);
+    events.emit(KnifeEvent.of("association", d));
   }
 
   @Override
@@ -132,6 +182,11 @@ public abstract class ScpBase implements Startable {
     long ms = startNanos == 0 ? 0 : (System.nanoTime() - startNanos) / 1_000_000;
     return new ScpSummary(ae.getAETitle(), port, associations.get(), filesStored.get(), failures.get(), ms, null,
         null);
+  }
+
+  /** 拒绝该 SOP 类的表示上下文（结果为 abstract syntax not supported），即使传输能力中有 "*"。 */
+  protected void refuseSopClass(String cuid) {
+    refusedSopClasses.add(cuid);
   }
 
   protected void countFileStored() {
@@ -160,6 +215,36 @@ public abstract class ScpBase implements Startable {
     }
     if (scheduled != null) {
       scheduled.shutdownNow();
+    }
+  }
+
+  /** 按正常规则协商后，把被拒绝 SOP 类的表示上下文改为不支持。 */
+  static final class RefusingHandler extends AssociationHandler {
+    private final Set<String> refused;
+
+    RefusingHandler(Set<String> refused) {
+      this.refused = refused;
+    }
+
+    @Override
+    protected AAssociateAC makeAAssociateAC(Association as, AAssociateRQ rq, UserIdentityAC userIdentity)
+        throws IOException {
+      AAssociateAC ac = super.makeAAssociateAC(as, rq, userIdentity);
+      if (refused.isEmpty()) {
+        return ac;
+      }
+      for (PresentationContext rqpc : rq.getPresentationContexts()) {
+        if (!refused.contains(rqpc.getAbstractSyntax())) {
+          continue;
+        }
+        PresentationContext acpc = ac.getPresentationContext(rqpc.getPCID());
+        if (acpc != null) {
+          ac.removePresentationContext(acpc);
+        }
+        ac.addPresentationContext(new PresentationContext(rqpc.getPCID(),
+            PresentationContext.ABSTRACT_SYNTAX_NOT_SUPPORTED, rqpc.getTransferSyntax()));
+      }
+      return ac;
     }
   }
 

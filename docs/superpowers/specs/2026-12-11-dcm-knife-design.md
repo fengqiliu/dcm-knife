@@ -47,7 +47,7 @@ dcm-knife 是一把面向 **RIS/PACS 对接调试** 的 DICOM 瑞士军刀。主
 - 专业阅片：窗宽窗位交互、测量、MPR、多帧播放（缩略图只取单帧和默认窗宽窗位）。
 - HL7 v2 收发（后续版本可能加）。
 - DICOMweb（QIDO/WADO/STOW）。
-- Storage Commitment、MPPS（建议列入第二版）。
+- Storage Commitment、MPPS（建议列入第二版）。第二版已做模拟端（`scp store` 回复存储承诺、`scp mwl` 接收 MPPS，见 `2026-12-13-stgcmt-mpps-design.md`）；客户端方向另行设计。
 - Tauri 原生窗口外壳（第二版增强包；见 §4.3）。
 - Windows 7 支持（已决定放弃）。
 - macOS 签名与公证（内部分发时在说明中给出解除隔离的命令）。
