@@ -163,6 +163,45 @@ class QrIndexTest {
   }
 
   @Test
+  void syncDefersCheckpointsUntilTheEndAndTruncatesTheWal() throws Exception {
+    for (int i = 0; i < 1_200; i++) {
+      TestDicom.ct().write(root.resolve(i + ".dcm"));
+    }
+    var duringSync = new ArrayList<Integer>();
+    index.sync(root, p -> {
+      if (!p.done()) {
+        duringSync.add(autoCheckpoint());
+      }
+    }, () -> false);
+
+    assertThat(duringSync).hasSize(2).containsOnly(0);
+    assertThat(autoCheckpoint()).isEqualTo(1_000);
+    assertThat(Files.size(Path.of(index.file() + "-wal"))).isZero();
+  }
+
+  @Test
+  void cancelledSyncAlsoRestoresCheckpointing() throws Exception {
+    for (int i = 0; i < 3; i++) {
+      TestDicom.ct().write(root.resolve(i + ".dcm"));
+    }
+    var checks = new AtomicInteger();
+    var partial = index.sync(root, p -> {}, () -> checks.incrementAndGet() > 2);
+
+    assertThat(partial.done()).isFalse();
+    assertThat(autoCheckpoint()).isEqualTo(1_000);
+    assertThat(Files.size(Path.of(index.file() + "-wal"))).isZero();
+  }
+
+  private int autoCheckpoint() {
+    return index.read(c -> {
+      try (var st = c.createStatement(); var rs = st.executeQuery("PRAGMA wal_autocheckpoint")) {
+        rs.next();
+        return rs.getInt(1);
+      }
+    });
+  }
+
+  @Test
   void cancelCommitsPartialBatchWithoutPruningUnvisitedFiles() throws Exception {
     Path original = TestDicom.ct().write(root.resolve("old.dcm"));
     index.sync(root, p -> {}, () -> false);

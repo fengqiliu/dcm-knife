@@ -38,6 +38,8 @@ import org.slf4j.LoggerFactory;
 public final class QrIndex implements AutoCloseable {
   private static final Logger LOG = LoggerFactory.getLogger(QrIndex.class);
   static final int BATCH = 500;
+  /** SQLite 默认的自动检查点页数。 */
+  private static final int AUTO_CHECKPOINT = 1000;
   private static final String SCHEMA = "2";
 
   private final Path file;
@@ -108,10 +110,50 @@ public final class QrIndex implements AutoCloseable {
   /**
    * 同步 {@code root} 下的全部文件：新增和变化的重新解析，消失的删除。每处理 {@value #BATCH} 个文件提交一次并回调进度，
    * 结束时再回调一次（{@code done=true}）。{@code cancelled} 在读取每个文件前检查，取消时提交已解析的文件，不删除记录。
+   *
+   * <p>同步期间暂停自动检查点，结束（含取消和失败）时恢复并做一次检查点、截断 WAL。逐批检查点会随库变大反复写回
+   * 随机页并 fsync，在普通磁盘上让十万文件的首次索引超过半小时；提交仍按 {@code synchronous=NORMAL} 保证一致性。
    */
   public IndexProgress sync(Path root, Consumer<IndexProgress> listener, BooleanSupplier cancelled) {
     long start = System.nanoTime();
     String rootKey = rootKey(root, true);
+    withLock(c -> pragma(c, "PRAGMA wal_autocheckpoint=0"));
+    IndexProgress result;
+    try {
+      result = walk(rootKey, start, listener, cancelled);
+    } finally {
+      checkpoint();
+    }
+    if (!result.done()) {
+      return result;
+    }
+    result = new IndexProgress(result.scanned(), result.indexed(), result.unchanged(), result.removed(),
+        result.failed(), ms(start), true);
+    listener.accept(result);
+    return result;
+  }
+
+  /** 恢复默认的自动检查点并把 WAL 写回主库；被其他进程的读事务挡住时只记日志，留给下一次检查点。 */
+  private void checkpoint() {
+    try {
+      withLock(c -> {
+        pragma(c, "PRAGMA wal_autocheckpoint=" + AUTO_CHECKPOINT);
+        return pragma(c, "PRAGMA wal_checkpoint(TRUNCATE)");
+      });
+    } catch (KnifeException e) {
+      LOG.warn("索引检查点未完成：{}", e.getMessage());
+    }
+  }
+
+  private static Void pragma(Connection c, String sql) throws SQLException {
+    try (var st = c.createStatement()) {
+      st.execute(sql);
+    }
+    return null;
+  }
+
+  private IndexProgress walk(String rootKey, long start, Consumer<IndexProgress> listener,
+      BooleanSupplier cancelled) {
     Map<String, long[]> known = read(c -> loadKnown(c, rootKey));
     var walk = new Walk(rootKey, known, listener, cancelled, start);
     try {
@@ -146,9 +188,7 @@ public final class QrIndex implements AutoCloseable {
       }
       return null;
     });
-    var result = new IndexProgress(scanned, indexed, unchanged, gone.size(), failed, ms(start), true);
-    listener.accept(result);
-    return result;
+    return new IndexProgress(scanned, indexed, unchanged, gone.size(), failed, ms(start), true);
   }
 
   /** 写入或替换单个文件的记录（Storage SCP 收图后调用）；失败只记日志。 */
