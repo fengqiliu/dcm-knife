@@ -182,12 +182,56 @@ def exercise(pkg, scale):
                 identifiers = {tag.get('keyword'): tag.get('values') for tag in ds['dataset']}
                 check(identifiers.get('SOPInstanceUID') == [uid], operation + ' returned different UID')
                 log(stage=operation, completed=res['completed'], uid=uid)
+    mcp(pkg, files[0])
     if scale:
         check(first < 1800000 and second * 5 < first and elapsed < 2000, 'scale targets not met')
     if os.name == 'posix':
         import resource
         log(maxChildRssKiB=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
     log(status='PASS', count=count)
+
+
+def mcp(pkg, sample):
+    """dcmknife mcp over stdio: initialize, tools/list, version, a masked dump, and exit on stdin EOF."""
+    proc = subprocess.Popen(pkg.cmd + ['mcp', '--root', str(pkg.files), '--home', str(pkg.home)],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=pkg.env)
+    lines = []
+    try:
+        def request(id_, method, params):
+            message = {'jsonrpc': '2.0', 'id': id_, 'method': method, 'params': params}
+            proc.stdin.write((json.dumps(message, ensure_ascii=False) + '\n').encode('utf-8'))
+            proc.stdin.flush()
+            while True:
+                line = proc.stdout.readline()
+                check(line, ('mcp closed stdout', method))
+                lines.append(line)
+                reply = json.loads(line)
+                if reply.get('id') == id_ and 'method' not in reply:
+                    check('error' not in reply, reply)
+                    return reply['result']
+
+        init = request(1, 'initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
+                                         'clientInfo': {'name': 'smoke', 'version': '1'}})
+        proc.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+        proc.stdin.flush()
+        names = {tool['name'] for tool in request(2, 'tools/list', {})['tools']}
+        check({'version', 'dump', 'store', 'scp_store_start'} <= names, names)
+        version = request(3, 'tools/call', {'name': 'version', 'arguments': {}})
+        check(not version['isError'] and version['structuredContent']['ok'], version)
+        dump = request(4, 'tools/call', {'name': 'dump', 'arguments': {'paths': [str(sample)]}})
+        values = {tag.get('keyword'): tag.get('values') for tag in dump['structuredContent']['result']['dataset']}
+        check(values.get('PatientName') == ['***'] and dump.get('_meta', {}).get('dcmknife/masked'), values)
+        proc.stdin.close()
+        rc = proc.wait(timeout=10)
+        lines.extend(proc.stdout.readlines())
+        check(rc == 0, ('mcp exit code', rc))
+        check(all(json.loads(line)['jsonrpc'] == '2.0' and not line.endswith(b'\r\n') for line in lines), lines)
+        log(stage='mcp', protocolVersion=init['protocolVersion'], tools=len(names), status='PASS')
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+        proc.stdout.close()
 
 
 # Lossless encodings of the 8x8 ramp 0..63 from phase2-smoke.synthetic_ct.
