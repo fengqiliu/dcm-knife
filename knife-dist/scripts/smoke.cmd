@@ -9,6 +9,9 @@ rem
 rem This file is ASCII on purpose (no code page dependence); the Chinese directory name is built
 rem by PowerShell from code points and only ever travels through the environment and "for" loops.
 setlocal EnableExtensions
+rem Started from PowerShell 7 (pwsh), Windows PowerShell would inherit pwsh's PSModulePath and load its
+rem incompatible Archive module, breaking Expand-Archive. An empty value makes it use its own defaults.
+set "PSModulePath="
 
 if "%~1"=="" (
   echo usage: smoke.cmd ^<zip^> 1>&2
