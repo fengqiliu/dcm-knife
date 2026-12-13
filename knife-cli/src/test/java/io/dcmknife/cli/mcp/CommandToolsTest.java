@@ -194,4 +194,15 @@ class CommandToolsTest {
     buffer.write(bytes, 0, bytes.length);
     assertThat(buffer.text()).isEqualTo("a\nb\n");
   }
+
+  @Test
+  void onlyScpStatusAndStopRunOutsideTheSerialExecutor() {
+    for (String type : List.of("store", "mwl", "qr")) {
+      assertThat(tools.concurrent("scp_" + type + "_status")).isTrue();
+      assertThat(tools.concurrent("scp_" + type + "_stop")).isTrue();
+      assertThat(tools.concurrent("scp_" + type + "_start")).isFalse();
+    }
+    assertThat(tools.concurrent("dump")).isFalse();
+    assertThat(tools.concurrent("nope")).isFalse();
+  }
 }

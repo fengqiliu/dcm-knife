@@ -19,10 +19,14 @@ import io.dcmknife.core.result.KnifeException;
 import io.dcmknife.core.scp.InstanceReceiver;
 import io.dcmknife.core.scp.ReceivedFileWriter;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
@@ -45,6 +49,7 @@ public class RetrieveService {
   private final EventSink progress;
   private final StopSignal stop;
   private final List<Node> knownNodes;
+  private Duration cancelGrace = DEFAULT_CANCEL_GRACE;
 
   public RetrieveService() {
     this(EventSink.NOOP, StopSignal.NEVER);
@@ -59,6 +64,15 @@ public class RetrieveService {
     this.progress = progress;
     this.stop = stop;
     this.knownNodes = List.copyOf(knownNodes);
+  }
+
+  /** 发出 C-CANCEL 后等待最终响应的时长，超过后中止关联。 */
+  public static final Duration DEFAULT_CANCEL_GRACE = Duration.ofSeconds(5);
+
+  /** 修改发出 C-CANCEL 后等待最终响应的时长（测试用）。 */
+  public RetrieveService withCancelGrace(Duration grace) {
+    this.cancelGrace = grace;
+    return this;
   }
 
   private static final Pattern UID_FORMAT = Pattern.compile("[0-9]+(\\.[0-9]+)*");
@@ -160,7 +174,7 @@ public class RetrieveService {
       List<String> stored, Invocation invocation) {
     Connected conn;
     try {
-      conn = connector.connect(req.node(), rq);
+      conn = connector.connect(req.node(), rq, stop);
     } catch (AssociationFailure f) {
       return new RetrieveResult(0, 0, 0, 0, null, List.of(), List.of(), f.report(), f.error());
     }
@@ -172,10 +186,20 @@ public class RetrieveService {
           return new RetrieveResult(0, 0, 0, 0, null, List.of(), List.of(), conn.finish(), null);
         }
         invocation.send(conn.as(), handler);
-        Runnable detach = stop.onStop(() -> handler.requestCancel(conn.as()));
+        var waiting = new AtomicBoolean(true);
+        // 停止时发 C-CANCEL；对方在宽限时间内没有给出最终响应就中止关联
+        Runnable detach = stop.onStop(() -> {
+          handler.requestCancel(conn.as());
+          CompletableFuture.delayedExecutor(cancelGrace.toMillis(), TimeUnit.MILLISECONDS).execute(() -> {
+            if (waiting.get() && handler.finalStatus == null) {
+              conn.as().abort();
+            }
+          });
+        });
         try {
           conn.as().waitForOutstandingRSP();
         } finally {
+          waiting.set(false);
           detach.run();
         }
         conn.report().operationDone();
@@ -199,6 +223,10 @@ public class RetrieveService {
       } catch (Exception e) {
         conn.report().failed(e);
         error = conn.report().error();
+      }
+      if (handler.finalStatus == null && stop.stopped()) {
+        error = ErrorCode.STOPPED.toError("已按要求停止；发出 C-CANCEL 后对方没有给出最终响应，关联已中止");
+        conn.report().failed(error);
       }
       AssociationReport report = conn.finish();
       List<String> files;

@@ -72,8 +72,16 @@ class McpServerTest {
           ctx.progress().report(1, 2.0, "一半");
           return ok(F.objectNode());
         }
+        case "quick" -> {
+          return ok(F.objectNode().put("quick", true));
+        }
         default -> throw new McpError(McpError.INVALID_PARAMS, "未知工具 " + name);
       }
+    }
+
+    @Override
+    public boolean concurrent(String name) {
+      return "quick".equals(name);
     }
 
     @Override
@@ -244,6 +252,21 @@ class McpServerTest {
     JsonNode r = next();
     assertThat(r.path("id").asInt()).as("被取消的请求不回响应").isEqualTo(6);
     assertThat(tools.stoppedSeen).containsEntry("wait", true);
+  }
+
+  @Test
+  void concurrentToolsDoNotQueueBehindARunningCall() throws Exception {
+    start();
+    initialize(false);
+    send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"wait\"}}");
+    tools.waitStarted.get(10, TimeUnit.SECONDS);
+    send("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"quick\"}}");
+    JsonNode r = sink.lines.poll(2, TimeUnit.SECONDS);
+    assertThat(r).as("quick 不应排在 wait 之后").isNotNull();
+    assertThat(r.path("id").asInt()).isEqualTo(2);
+    assertThat(r.at("/result/structuredContent/result/quick").asBoolean()).isTrue();
+    assertThat(tools.stoppedSeen).doesNotContainKey("wait");
+    send("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}");
   }
 
   @Test

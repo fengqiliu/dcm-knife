@@ -126,6 +126,12 @@ public class CommandTools implements McpTools {
     return tools;
   }
 
+  /** 后台服务的 status 和 stop 只访问后台服务表，不必排在前台命令之后。 */
+  @Override
+  public boolean concurrent(String name) {
+    return !specs.containsKey(name) && name.matches("scp_(store|mwl|qr)_(status|stop)");
+  }
+
   /** 停止全部后台服务。 */
   @Override
   public void close() {

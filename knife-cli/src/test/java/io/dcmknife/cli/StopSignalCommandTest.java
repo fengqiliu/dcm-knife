@@ -17,6 +17,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** 进程内调用方通过 {@link Main#run(String[], PrintStream, PrintStream, StopSignal)} 停止长时间运行的命令。 */
 class StopSignalCommandTest {
@@ -132,5 +134,27 @@ class StopSignalCommandTest {
     run.stop.stop();
     JsonNode result = run.result(30);
     assertThat(result.at("/result/succeeded").asInt()).isLessThan(1000);
+  }
+
+  /** 停止后 dump、charset check 不再读取新文件（停止先于开始时一个也不读），结果为 STOPPED。 */
+  @ParameterizedTest
+  @ValueSource(strings = {"json", "jsonl"})
+  void dumpAndCharsetCheckStopBeforeTheNextFile(String format) throws Exception {
+    Path in = cts(d.resolve("in"), 3);
+    for (List<String> command : List.of(List.of("dump"), List.of("charset", "check"))) {
+      var stop = new StopSignal();
+      stop.stop();
+      var out = new ByteArrayOutputStream();
+      List<String> args = new java.util.ArrayList<>(command);
+      args.addAll(List.of(in.toString(), "--format", format, "--home", d.resolve("home").toString()));
+      int code = Main.run(args.toArray(String[]::new), new PrintStream(out, true, StandardCharsets.UTF_8),
+          new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), stop);
+      List<JsonNode> lines = CliHarness.parseLines(out.toString(StandardCharsets.UTF_8));
+      JsonNode result = lines.get(lines.size() - 1);
+      assertThat(code).as(command + " " + result).isEqualTo(1);
+      assertThat(result.at("/error/code").asText()).isEqualTo("STOPPED");
+      assertThat(result.at("/result/total").asInt()).isZero();
+      assertThat(lines.stream().filter(l -> l.path("event").asText().startsWith("file"))).isEmpty();
+    }
   }
 }

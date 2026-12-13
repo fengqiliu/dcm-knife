@@ -72,7 +72,7 @@ class RetrieveServiceIT {
     return scp;
   }
 
-  private static RetrieveRequest request(Node node, String dest, Path out, String confirm, List<String> extra) {
+  static RetrieveRequest request(Node node, String dest, Path out, String confirm, List<String> extra) {
     return new RetrieveRequest(node, Level.STUDY, Map.of(TagPath.parse("StudyInstanceUID"), "1.2.3.4"), dest, out,
         confirm, extra);
   }

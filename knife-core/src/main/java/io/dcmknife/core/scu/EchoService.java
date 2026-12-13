@@ -4,6 +4,7 @@ import io.dcmknife.core.config.Node;
 import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.StatusExplainer;
 import io.dcmknife.core.diag.StatusInfo;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.net.AssociationFailure;
 import io.dcmknife.core.net.Connected;
 import io.dcmknife.core.net.ScuConnector;
@@ -15,8 +16,17 @@ import org.dcm4che3.net.DimseRSP;
 import org.dcm4che3.net.pdu.AAssociateRQ;
 import org.dcm4che3.net.pdu.PresentationContext;
 
-/** C-ECHO：只提议 Verification SOP 类 + 隐式小端。 */
+/** C-ECHO：只提议 Verification SOP 类 + 隐式小端。停止信号被触发时中止关联，结果为 {@code STOPPED}。 */
 public class EchoService {
+  private final StopSignal stop;
+
+  public EchoService() {
+    this(StopSignal.NEVER);
+  }
+
+  public EchoService(StopSignal stop) {
+    this.stop = stop;
+  }
 
   /**
    * @param status C-ECHO 的响应状态，关联没有建立时为 null
@@ -28,13 +38,14 @@ public class EchoService {
     rq.addPresentationContext(new PresentationContext(1, UID.Verification, UID.ImplicitVRLittleEndian));
     Connected conn;
     try {
-      conn = connector.connect(node, rq);
+      conn = connector.connect(node, rq, stop);
     } catch (AssociationFailure f) {
       return new EchoResult(false, null, f.report(), f.error());
     }
     try (conn) {
       StatusInfo status = null;
       KnifeError error = null;
+      Runnable detach = stop.onStop(conn.as()::abort);
       try {
         DimseRSP rsp = conn.as().cecho();
         rsp.next();
@@ -52,6 +63,12 @@ public class EchoService {
       } catch (Exception e) {
         conn.report().failed(e);
         error = conn.report().error();
+      } finally {
+        detach.run();
+      }
+      if (error != null && stop.stopped()) {
+        error = ErrorCode.STOPPED.toError("已按要求停止，关联已中止");
+        conn.report().failed(error);
       }
       AssociationReport report = conn.finish();
       return new EchoResult(error == null, status, report, error);

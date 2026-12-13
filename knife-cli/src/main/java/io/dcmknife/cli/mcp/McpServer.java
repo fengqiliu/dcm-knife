@@ -24,7 +24,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * stdio 上的最小 MCP 服务：initialize、ping、tools/list、tools/call、notifications/cancelled，以及服务端发起的
- * elicitation/create。读线程只做解析与分发；tools/call 在单个执行线程上逐个执行。
+ * elicitation/create。读线程只做解析与分发；tools/call 在单个执行线程上逐个执行，只有工具集合标为并发的工具
+ * （后台服务的 status、stop）在另外的线程上立即执行，不排在前台命令之后。
  */
 public final class McpServer {
   /** 支持的协议版本，最新的在前。 */
@@ -39,6 +40,11 @@ public final class McpServer {
   private final McpOptions options;
   private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
     Thread t = new Thread(r, "dcmknife-mcp-call");
+    t.setDaemon(true);
+    return t;
+  });
+  private final ExecutorService concurrent = Executors.newCachedThreadPool(r -> {
+    Thread t = new Thread(r, "dcmknife-mcp-concurrent");
     t.setDaemon(true);
     return t;
   });
@@ -187,7 +193,8 @@ public final class McpServer {
     Call call = new Call();
     calls.put(id, call);
     JsonNode args = arguments;
-    call.future = executor.submit(() -> run(id, name.asText(), args, token, call));
+    ExecutorService target = tools.concurrent(name.asText()) ? concurrent : executor;
+    call.future = target.submit(() -> run(id, name.asText(), args, token, call));
   }
 
   private void run(JsonNode id, String name, JsonNode arguments, JsonNode token, Call call) {
@@ -296,8 +303,11 @@ public final class McpServer {
     }
     calls.clear();
     executor.shutdown();
+    concurrent.shutdown();
     try {
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(STOP_WAIT_SECONDS);
       executor.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS);
+      concurrent.awaitTermination(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }

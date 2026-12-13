@@ -89,8 +89,13 @@ public final class CharsetCommand implements Callable<Integer> {
       int total = 0;
       int mismatched = 0;
       int failed = 0;
+      boolean stopped = false;
       try (Stream<Path> files = DicomFiles.walk(inputs)) {
         for (Path path : (Iterable<Path>) files::iterator) {
+          if (ctx.stop().stopped()) {
+            stopped = true;
+            break;
+          }
           total++;
           Object item;
           try {
@@ -115,7 +120,9 @@ public final class CharsetCommand implements Callable<Integer> {
       Object result = ctx.format() == Format.JSON
           ? new CheckResult(collected, total, mismatched, failed)
           : new CheckSummary(total, mismatched, failed);
-      CommandResult r = failed == 0 ? CommandResult.success(NAME, result)
+      CommandResult r = stopped
+          ? CommandResult.failure(NAME, ErrorCode.STOPPED.toError("已按要求停止，剩余文件未检查"), result)
+          : failed == 0 ? CommandResult.success(NAME, result)
           : CommandResult.failure(NAME,
               ErrorCode.PARTIAL_FAILURE.toError(failed + " 个文件无法读取"), result);
       if (mismatched > 0) {
