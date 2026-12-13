@@ -89,7 +89,7 @@ public final class WorklistLink {
     if (blank(mpps) || blank(worklist) || Objects.equals(mpps, worklist)) {
       return;
     }
-    out.add(MppsFinding.error(code, "MPPS 的" + what + "为 " + mpps + "，工作列表中为 " + worklist
+    out.add(MppsFinding.error(code, "MPPS 中" + what + "：" + mpps + "，工作列表中为 " + worklist
         + "；设备可能手工改过患者信息或选错了预约"));
   }
 
