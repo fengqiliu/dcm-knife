@@ -54,7 +54,7 @@ public final class StoreCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err(), parent.stop());
+    var ctx = parent.context(global);
     return Runner.execute(ctx, NAME, this::run, StoreTextView::summary);
   }
 

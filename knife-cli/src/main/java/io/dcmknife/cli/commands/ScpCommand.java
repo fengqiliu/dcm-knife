@@ -65,7 +65,7 @@ public final class ScpCommand implements Callable<Integer> {
   }
 
   CommandContext context() {
-    return new CommandContext(global, parent.out(), parent.err(), parent.stop());
+    return parent.context(global);
   }
 
   /** 各服务端共用的自动退出选项。 */

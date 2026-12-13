@@ -60,7 +60,7 @@ public final class CharsetCommand implements Callable<Integer> {
   }
 
   CommandContext context() {
-    return new CommandContext(global, parent.out(), parent.err(), parent.stop());
+    return parent.context(global);
   }
 
   @Command(name = "check", description = "诊断字符集声明与字段内容是否一致", mixinStandardHelpOptions = true)

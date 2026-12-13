@@ -38,6 +38,7 @@ public final class KnifeCommand implements Callable<Integer> {
   private final PrintStream out;
   private final PrintStream err;
   private final StopSignal stop;
+  private final boolean inProcess;
 
   @Spec CommandSpec spec;
 
@@ -46,9 +47,20 @@ public final class KnifeCommand implements Callable<Integer> {
   }
 
   public KnifeCommand(PrintStream out, PrintStream err, StopSignal stop) {
+    this(out, err, stop, false);
+  }
+
+  /** @param inProcess 进程内调用（MCP 服务）：日志由调用方配置，命令不重新配置 */
+  public KnifeCommand(PrintStream out, PrintStream err, StopSignal stop, boolean inProcess) {
     this.out = out;
     this.err = err;
     this.stop = stop;
+    this.inProcess = inProcess;
+  }
+
+  /** 本次执行的命令上下文。 */
+  public CommandContext context(GlobalOptions global) {
+    return new CommandContext(global, out, err, stop, inProcess);
   }
 
   /** 进程内调用方的停止信号；命令行下不会被触发（Ctrl+C 仍走各命令的关闭钩子）。 */

@@ -27,7 +27,10 @@ public final class Runner {
     CommandResult result;
     try {
       paths = ctx.paths();
-      closeLogs = LoggingSetup.configure(paths.logs(), ctx.verbose());
+      if (!ctx.inProcess()) {
+        // 进程内调用（MCP）沿用调用方进程的日志配置：重新配置会替换它和后台服务正在使用的日志文件
+        closeLogs = LoggingSetup.configure(paths.logs(), ctx.verbose());
+      }
       LOG.debug("执行命令：{}", command);
       result = body.apply(ctx);
     } catch (KnifeException e) {

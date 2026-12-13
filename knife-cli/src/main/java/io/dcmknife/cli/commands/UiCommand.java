@@ -1,6 +1,5 @@
 package io.dcmknife.cli.commands;
 
-import io.dcmknife.cli.CommandContext;
 import io.dcmknife.cli.GlobalOptions;
 import io.dcmknife.cli.KnifeCommand;
 import io.dcmknife.cli.logging.LoggingSetup;
@@ -35,7 +34,7 @@ public final class UiCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err(), parent.stop());
+    var ctx = parent.context(global);
     try {
       var paths = ctx.paths();
       Runnable closeLogs = LoggingSetup.configure(paths.logs(), ctx.verbose());

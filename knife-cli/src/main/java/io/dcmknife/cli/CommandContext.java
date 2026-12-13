@@ -15,6 +15,7 @@ public final class CommandContext {
   private final PrintStream err;
   private final EventSink events;
   private final StopSignal stop;
+  private final boolean inProcess;
   private AppPaths paths;
 
   public CommandContext(GlobalOptions options, PrintStream out, PrintStream err) {
@@ -22,8 +23,15 @@ public final class CommandContext {
   }
 
   public CommandContext(GlobalOptions options, PrintStream out, PrintStream err, StopSignal stop) {
+    this(options, out, err, stop, false);
+  }
+
+  /** @param inProcess 进程内调用（MCP 服务）：日志由调用方的进程配置，{@link Runner} 不重新配置 */
+  public CommandContext(GlobalOptions options, PrintStream out, PrintStream err, StopSignal stop,
+      boolean inProcess) {
     this.options = options;
     this.stop = stop;
+    this.inProcess = inProcess;
     this.output = new OutputWriter(options.format(), out, err);
     this.err = err;
     this.events = output.eventSink(options.verbose());
@@ -47,6 +55,11 @@ public final class CommandContext {
   /** 进程内调用方的停止信号；不支持停止的调用路径为 {@link StopSignal#NEVER}。 */
   public StopSignal stop() {
     return stop;
+  }
+
+  /** 是否为进程内调用（日志由调用方配置）。 */
+  public boolean inProcess() {
+    return inProcess;
   }
 
   public EventSink events() {

@@ -1,6 +1,5 @@
 package io.dcmknife.cli.commands;
 
-import io.dcmknife.cli.CommandContext;
 import io.dcmknife.cli.GlobalOptions;
 import io.dcmknife.cli.KnifeCommand;
 import io.dcmknife.cli.Runner;
@@ -48,7 +47,7 @@ public final class McpCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err(), parent.stop());
+    var ctx = parent.context(global);
     AppPaths paths;
     List<Path> checked = new ArrayList<>();
     try {
