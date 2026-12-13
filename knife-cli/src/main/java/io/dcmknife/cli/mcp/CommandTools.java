@@ -177,7 +177,8 @@ public class CommandTools implements McpTools {
     if (at < 0) {
       return envelope;
     }
-    String node = message.substring(at + CONFIRM_FLAG.length()).strip();
+    // ProductionGuard 的消息以 --confirm-production <节点名> 结尾；节点名可以以空白结尾，原样取出，不能 strip
+    String node = message.substring(at + CONFIRM_FLAG.length());
     if (!ctx.elicitation().supported()) {
       error.put("message", message + "。当前 MCP 客户端不支持确认请求：向生产节点发送需要由人在命令行中执行，并加上 "
           + CONFIRM_FLAG + node);

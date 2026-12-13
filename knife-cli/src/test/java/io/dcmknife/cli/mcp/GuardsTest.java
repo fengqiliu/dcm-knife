@@ -274,8 +274,13 @@ class GuardsTest {
   }
 
   private ToolResult storeToProduction(CallContext.Elicitation elicitation, int port) throws Exception {
+    return storeToProduction(elicitation, port, "prod");
+  }
+
+  private ToolResult storeToProduction(CallContext.Elicitation elicitation, int port, String nodeName)
+      throws Exception {
     TestDicom.ct().write(home.resolve("data/in/a.dcm"));
-    cli.run("node", "add", "prod", "RECV@127.0.0.1:" + port, "--production");
+    cli.run("node", "add", nodeName, "RECV@127.0.0.1:" + port, "--production");
     return tools.call("store", M.readTree("{\"node\":\"RECV@127.0.0.1:" + port + "\",\"paths\":[\""
         + j(home.resolve("data/in")) + "\"]}"),
         new CallContext(new StopSignal(), CallContext.Progress.NONE, elicitation));
@@ -289,6 +294,20 @@ class GuardsTest {
       ToolResult r = storeToProduction(ask, scp.port());
       assertThat(r.isError()).as(r.structured().toString()).isFalse();
       assertThat(ask.messages).singleElement().asString().contains("prod", "127.0.0.1:" + scp.port(), "store");
+      assertThat(received()).isEqualTo(1);
+    } finally {
+      scp.stop();
+    }
+  }
+
+  /** 节点名可以以空白结尾：确认后重新执行时节点名须与配置完全一致，不能去掉空白。 */
+  @Test
+  void productionNodeNameWithTrailingSpaceIsConfirmedExactly() throws Exception {
+    var scp = receiver();
+    try {
+      var ask = new Answering("{\"action\":\"accept\",\"content\":{\"confirm\":true}}");
+      ToolResult r = storeToProduction(ask, scp.port(), "prod ");
+      assertThat(r.isError()).as(r.structured().toString()).isFalse();
       assertThat(received()).isEqualTo(1);
     } finally {
       scp.stop();
