@@ -208,6 +208,28 @@ class QrQueryTest {
   }
 
   @Test
+  void duplicateCopiesOfAnInstanceAreCountedOnce() throws Exception {
+    Path copy = Files.createDirectories(root.resolve("copy")).resolve("dup.dcm");
+    Files.copy(root.resolve(S1 + ".1.1.dcm"), copy);
+    index.sync(root, p -> {}, () -> false);
+
+    var patient = query.find(QrModel.PATIENT_ROOT, keys("PATIENT", Tag.PatientID, VR.LO, "P1",
+        Tag.NumberOfPatientRelatedInstances, VR.IS, ""));
+    var study = query.find(QrModel.STUDY_ROOT, keys("STUDY", Tag.StudyInstanceUID, VR.UI, S1,
+        Tag.NumberOfStudyRelatedInstances, VR.IS, ""));
+    var series = query.find(QrModel.STUDY_ROOT, keys("SERIES", Tag.StudyInstanceUID, VR.UI, S1,
+        Tag.SeriesInstanceUID, VR.UI, S1 + ".1", Tag.NumberOfSeriesRelatedInstances, VR.IS, ""));
+    var images = query.find(QrModel.STUDY_ROOT, keys("IMAGE", Tag.StudyInstanceUID, VR.UI, S1,
+        Tag.SeriesInstanceUID, VR.UI, S1 + ".1", Tag.SOPInstanceUID, VR.UI, ""));
+
+    assertThat(patient.getFirst().getInt(Tag.NumberOfPatientRelatedInstances, 0)).isEqualTo(3);
+    assertThat(study.getFirst().getInt(Tag.NumberOfStudyRelatedInstances, 0)).isEqualTo(2);
+    assertThat(series.getFirst().getInt(Tag.NumberOfSeriesRelatedInstances, 0)).isEqualTo(2);
+    assertThat(images).hasSize(2);
+    assertThat(query.locate(QrModel.STUDY_ROOT, keys("STUDY", Tag.StudyInstanceUID, VR.UI, S1))).hasSize(2);
+  }
+
+  @Test
   void upperLevelUniqueKeysStillFilter() throws Exception {
     assertThat(query.find(QrModel.STUDY_ROOT, keys("SERIES", Tag.StudyInstanceUID, VR.UI, S1,
         Tag.SeriesInstanceUID, VR.UI, S3 + ".1"))).isEmpty();
