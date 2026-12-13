@@ -1,0 +1,124 @@
+name: CI
+
+# Every push and pull request: test on three operating systems, build the five portable ZIPs once,
+# then run each ZIP on a real machine of its own platform. Nothing is published; the ZIPs stay
+# available as the "zips" build artifact for seven days.
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: mvn verify
+        run: mvn -B -ntp verify
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ matrix.os }}
+          path: |
+            **/target/surefire-reports
+            **/target/failsafe-reports
+          retention-days: 7
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Cache jlink JDKs
+        uses: actions/cache@v4
+        with:
+          path: knife-dist/jdks
+          key: jdks-${{ hashFiles('knife-dist/scripts/fetch-jdks.sh') }}
+      # The shared Maven cache is usually written by the verify job, which never resolves the OpenCV
+      # artifacts of the dist profile; keep them in their own cache so the Weasis repository is not hit
+      # on every run.
+      - name: Cache OpenCV artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository/org/weasis
+            ~/.m2/repository/org/dcm4che/dcm4che-imageio-opencv
+          key: opencv-${{ hashFiles('knife-dist/pom.xml') }}
+      - name: Fetch JDKs
+        run: sh knife-dist/scripts/fetch-jdks.sh
+      - name: Build ZIPs
+        run: mvn -B -ntp -Pdist -DskipTests package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zips
+          path: knife-dist/target/dcmknife-*.zip*
+          retention-days: 7
+          if-no-files-found: error
+
+  smoke:
+    name: smoke (${{ matrix.platform }})
+    needs: package
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, platform: win-x64 }
+          - { os: ubuntu-latest, platform: linux-x64 }
+          - { os: ubuntu-24.04-arm, platform: linux-aarch64 }
+          - { os: macos-15-intel, platform: mac-x64 }
+          - { os: macos-latest, platform: mac-aarch64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: zips
+          path: dist
+      - name: Launcher smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = (Get-ChildItem "dist/dcmknife-*-${{ matrix.platform }}.zip").FullName
+          cmd /c "knife-dist\scripts\smoke.cmd" "$zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Launcher smoke (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh knife-dist/scripts/smoke.sh dist/dcmknife-*-${{ matrix.platform }}.zip
+      - name: UI, QR and codec smoke
+        shell: bash
+        run: |
+          zip=$(ls dist/dcmknife-*-${{ matrix.platform }}.zip)
+          python knife-dist/scripts/phase2-smoke.py "$zip"
+          python knife-dist/scripts/phase3-smoke.py "$zip"
+          python knife-dist/scripts/phase3-smoke.py "$zip" --codecs

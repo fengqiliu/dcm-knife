@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import locale
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,20 @@ from urllib.parse import urlencode
 from urllib.request import build_opener, ProxyHandler, Request
 import zipfile
 
+
+
+# Logs carry Chinese text; never crash on a console or pipe whose encoding lacks it (English Windows).
+sys.stdout.reconfigure(errors='backslashreplace')
+
+def folder_prefix(name, fallback):
+    """java.exe cannot start from a path the Windows ANSI code page cannot represent (Chinese on English
+    Windows); keep the Chinese name where it works and fall back to ASCII elsewhere."""
+    if os.name == 'nt':
+        try:
+            name.encode(locale.getencoding())
+        except UnicodeEncodeError:
+            return fallback
+    return name
 
 def synthetic_ct(syntax='1.2.840.10008.1.2.1', frame=None, bits=12):
     """Small explicit VR little-endian Part 10 test object, no patient data."""
@@ -158,7 +173,7 @@ def run(archive):
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     assert digest == archive.with_suffix('.zip.sha256').read_text().split()[0]
     parent = archive.parent if os.name == 'nt' else None
-    with tempfile.TemporaryDirectory(prefix='影像 验收 ', dir=parent) as tmp:
+    with tempfile.TemporaryDirectory(prefix=folder_prefix('影像 验收 ', 'ui smoke '), dir=parent) as tmp:
         with zipfile.ZipFile(archive) as bundle:
             assert bundle.testzip() is None
             bundle.extractall(tmp)
