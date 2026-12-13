@@ -129,7 +129,7 @@ final class BackgroundServices {
     p.putObject("events").put("type", "array").putObject("items").put("type", "object");
     p.putObject("truncated").put("type", "boolean");
     p.putObject("result").put("type", "object").put("description", "服务结束后的外层结果（与 scp " + type
-        + " --format json 相同）");
+        + " --format json 相同）；启动或查询失败时为含 error 的外层结构");
     s.putArray("required").add("running");
     return s;
   }
@@ -158,18 +158,18 @@ final class BackgroundServices {
     synchronized (this) {
       Service current = services.get(type);
       if (current != null && !current.finished.isDone()) {
-        return tools.result(CommandTools.failure("scp", "scp " + type + " 已在运行；先用 scp_" + type
+        return failed(true, CommandTools.failure("scp", "scp " + type + " 已在运行；先用 scp_" + type
             + "_stop 停止"));
       }
       List<String> argv;
       try {
         argv = tools.argv(spec, arguments, "jsonl");
       } catch (CommandTools.InvalidArgument e) {
-        return tools.result(CommandTools.failure("scp", e.getMessage()));
+        return failed(running(current), CommandTools.failure("scp", e.getMessage()));
       }
       Optional<String> denied = tools.guards.check(spec, arguments);
       if (denied.isPresent()) {
-        return tools.result(CommandTools.failure("scp", denied.get()));
+        return failed(running(current), CommandTools.failure("scp", denied.get()));
       }
       service = new Service();
       services.put(type, service);
@@ -196,18 +196,18 @@ final class BackgroundServices {
     }
     ObjectNode done = service.finished.getNow(null);
     if (done != null && !done.path("ok").asBoolean(false)) {
-      return masked(done);
+      return failed(false, done.deepCopy());
     }
     return masked(service.status());
   }
 
   private ToolResult status(String type, JsonNode arguments) {
-    if (arguments.size() > 0) {
-      return tools.result(CommandTools.failure("scp", "scp_" + type + "_status 不接受参数"));
-    }
     Service s;
     synchronized (this) {
       s = services.get(type);
+    }
+    if (arguments.size() > 0) {
+      return failed(running(s), CommandTools.failure("scp", "scp_" + type + "_status 不接受参数"));
     }
     if (s == null) {
       ObjectNode none = JsonRpc.NODES.objectNode().put("running", false);
@@ -244,6 +244,21 @@ final class BackgroundServices {
     } catch (ExecutionException e) {
       throw new McpError(McpError.INTERNAL_ERROR, String.valueOf(e.getCause()));
     }
+  }
+
+  private static boolean running(Service s) {
+    return s != null && !s.finished.isDone();
+  }
+
+  /**
+   * start、status 失败时的结果，与它们声明的 outputSchema 一致：{@code running} 为该类型服务当前是否在运行，
+   * {@code result} 为命令外层结构（含 error），isError 为真。
+   */
+  private ToolResult failed(boolean running, ObjectNode envelope) {
+    ToolResult inner = tools.result(envelope);
+    ObjectNode wrapped = JsonRpc.NODES.objectNode().put("running", running);
+    wrapped.set("result", inner.structured());
+    return new ToolResult(wrapped, true, inner.meta());
   }
 
   private ToolResult masked(ObjectNode node) {

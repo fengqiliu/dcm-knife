@@ -40,6 +40,15 @@ class BackgroundServicesTest {
     return tools.call(tool, M.readTree(json), CommandToolsTest.ctx());
   }
 
+  /** 结构化结果必须符合该工具在 tools/list 中声明的 outputSchema。 */
+  private void assertMatchesOutputSchema(String tool, ToolResult r) {
+    JsonNode schema = tools.list().stream().filter(t -> t.path("name").asText().equals(tool)).findFirst()
+        .orElseThrow().path("outputSchema");
+    var validator = com.networknt.schema.SchemaRegistry
+        .withDefaultDialect(com.networknt.schema.SpecificationVersion.DRAFT_2020_12).getSchema(schema);
+    assertThat(validator.validate(r.structured())).as(tool + "：" + r.structured()).isEmpty();
+  }
+
   private String storeArgs() {
     return "{\"port\":\"0\",\"bind\":\"127.0.0.1\",\"dir\":\"" + CommandToolsTest.json(home.resolve("data/recv"))
         + "\"}";
@@ -83,13 +92,19 @@ class BackgroundServicesTest {
     ToolResult started = call("scp_store_start", storeArgs());
     assertThat(started.isError()).as(started.structured().toString()).isFalse();
     assertThat(started.structured().path("running").asBoolean()).isTrue();
+    assertMatchesOutputSchema("scp_store_start", started);
     int port = started.structured().path("port").asInt();
     assertThat(port).isPositive();
 
     ToolResult again = call("scp_store_start", storeArgs());
     assertThat(again.isError()).isTrue();
-    assertThat(again.structured().at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
-    assertThat(again.structured().at("/error/message").asText()).contains("已在运行");
+    assertThat(again.structured().path("running").asBoolean()).as("running 反映已运行的实例，本次启动失败").isTrue();
+    assertThat(again.structured().at("/result/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+    assertThat(again.structured().at("/result/error/message").asText()).contains("已在运行");
+    assertMatchesOutputSchema("scp_store_start", again);
+    ToolResult badStatus = call("scp_store_status", "{\"x\":1}");
+    assertThat(badStatus.isError()).isTrue();
+    assertMatchesOutputSchema("scp_store_status", badStatus);
 
     Path a = TestDicom.ct().patient("张^三", "PID-1").write(outside.resolve("a.dcm"));
     Path b = TestDicom.ct().patient("张^三", "PID-1").write(outside.resolve("b.dcm"));
@@ -146,7 +161,12 @@ class BackgroundServicesTest {
     ToolResult r = call("scp_store_start", "{\"port\":\"0\",\"bind\":\"127.0.0.1\",\"dir\":\""
         + CommandToolsTest.json(outside) + "\"}");
     assertThat(r.isError()).isTrue();
-    assertThat(r.structured().at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+    assertThat(r.structured().path("running").asBoolean(true)).isFalse();
+    assertThat(r.structured().at("/result/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+    assertMatchesOutputSchema("scp_store_start", r);
+    ToolResult badArgs = call("scp_store_start", "{\"nope\":\"1\"}");
+    assertThat(badArgs.isError()).isTrue();
+    assertMatchesOutputSchema("scp_store_start", badArgs);
     assertThat(call("scp_store_status", "{}").structured().path("running").asBoolean()).isFalse();
   }
 
@@ -156,7 +176,9 @@ class BackgroundServicesTest {
       ToolResult r = call("scp_store_start", "{\"port\":\"" + socket.getLocalPort()
           + "\",\"bind\":\"127.0.0.1\",\"dir\":\"" + CommandToolsTest.json(home.resolve("data/recv")) + "\"}");
       assertThat(r.isError()).isTrue();
-      assertThat(r.structured().at("/error/code").asText()).isEqualTo("PORT_IN_USE");
+      assertThat(r.structured().path("running").asBoolean(true)).isFalse();
+      assertThat(r.structured().at("/result/error/code").asText()).isEqualTo("PORT_IN_USE");
+      assertMatchesOutputSchema("scp_store_start", r);
     }
   }
 
