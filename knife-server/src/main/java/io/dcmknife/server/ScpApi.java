@@ -42,8 +42,8 @@ final class ScpApi implements AutoCloseable {
   private final AppPaths paths;
   private final DiagnosisStore reports;
   private final NodeStore nodes;
-  private final Listener storage;
-  private final Listener mwl;
+  final Listener storage;
+  final Listener mwl;
   final Listener qr;
   private QrIndex index;
   /** 创建 QR 服务；测试中替换以模拟启动失败。 */
@@ -102,18 +102,35 @@ final class ScpApi implements AutoCloseable {
     return index;
   }
 
+  /** 逐个关闭监听器：某个失败不影响其余的关闭；抛出第一个异常，其余附在 suppressed 中。 */
   @Override
   public void close() {
+    Throwable failure = null;
     try {
-      storage.close();
-      mwl.close();
-      qr.close();
+      for (Listener listener : List.of(storage, mwl, qr)) {
+        try {
+          listener.close();
+        } catch (RuntimeException | Error e) {
+          LOG.warn("关闭 {} 监听器失败：{}", listener.kind, e.getMessage());
+          if (failure == null) {
+            failure = e;
+          } else {
+            failure.addSuppressed(e);
+          }
+        }
+      }
     } finally {
       synchronized (this) {
         if (index != null) {
           index.close();
         }
       }
+    }
+    if (failure instanceof RuntimeException e) {
+      throw e;
+    }
+    if (failure instanceof Error e) {
+      throw e;
     }
   }
 
