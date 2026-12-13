@@ -139,9 +139,12 @@ public class CommandTools implements McpTools {
       return background.call(name, arguments)
           .orElseThrow(() -> new McpError(McpError.INVALID_PARAMS, "未知工具：" + name));
     }
+    // 带 progressToken 时以 jsonl 执行，把逐行事件转成进度通知（只对 json 与 jsonl 结果相同的命令）
+    ProgressRelay relay = ctx.progress().enabled() && PROGRESS_COMMANDS.contains(spec.name())
+        ? new ProgressRelay(ctx.progress()) : null;
     List<String> argv;
     try {
-      argv = argv(spec, arguments);
+      argv = argv(spec, arguments, relay == null ? "json" : "jsonl");
     } catch (InvalidArgument e) {
       return result(failure(spec.command(), e.getMessage()));
     }
@@ -149,9 +152,9 @@ public class CommandTools implements McpTools {
     if (denied.isPresent()) {
       return result(failure(spec.command(), denied.get()));
     }
-    ObjectNode envelope = execute(argv, ctx.stop());
+    ObjectNode envelope = execute(argv, ctx.stop(), relay);
     if ("CONFIRMATION_REQUIRED".equals(envelope.at("/error/code").asText())) {
-      envelope = confirmProduction(spec, arguments, argv, envelope, ctx);
+      envelope = confirmProduction(spec, arguments, argv, envelope, ctx, relay);
     }
     return result(envelope);
   }
@@ -161,7 +164,7 @@ public class CommandTools implements McpTools {
    * {@code --confirm-production <节点名>} 重新执行一次；否则返回原错误（不支持时补充说明）。
    */
   private ObjectNode confirmProduction(ToolSpec spec, JsonNode arguments, List<String> argv, ObjectNode envelope,
-      CallContext ctx) {
+      CallContext ctx, ProgressRelay relay) {
     ObjectNode error = (ObjectNode) envelope.get("error");
     String message = error.path("message").asText();
     int at = message.lastIndexOf(CONFIRM_FLAG);
@@ -187,7 +190,51 @@ public class CommandTools implements McpTools {
     }
     List<String> confirmed = new ArrayList<>(argv);
     confirmed.add(spec.path().size(), "--confirm-production=" + node);
-    return execute(confirmed, ctx.stop());
+    return execute(confirmed, ctx.stop(), relay);
+  }
+
+  /** 支持进度通知的命令：它们的 jsonl 最后一行与 --format json 的结果相同。 */
+  static final Set<String> PROGRESS_COMMANDS = Set.of("store", "edit", "anon", "gen", "charset_fix", "get");
+
+  private static final Set<String> FILE_EVENTS =
+      Set.of("file_result", "file_done", "file_skipped", "file_error", "file_stored", "store_failed");
+
+  /** 把命令的 jsonl 事件转成单调递增的进度：每个文件事件加一，progress 事件给出总数。 */
+  static final class ProgressRelay implements java.util.function.Consumer<String> {
+    private final CallContext.Progress progress;
+    private long count;
+    private Double total;
+    private double last;
+
+    ProgressRelay(CallContext.Progress progress) {
+      this.progress = progress;
+    }
+
+    @Override
+    public void accept(String line) {
+      JsonNode e;
+      try {
+        e = JsonRpc.MAPPER.readTree(line);
+      } catch (IOException ex) {
+        return;
+      }
+      String event = e.path("event").asText();
+      if ("progress".equals(event)) {
+        count = Math.max(count, e.path("done").asLong());
+        if (e.hasNonNull("total")) {
+          total = e.path("total").asDouble();
+        }
+      } else if (FILE_EVENTS.contains(event)) {
+        count++;
+      } else {
+        return;
+      }
+      if (count > last) {
+        last = count;
+        progress.report(count, total, total == null ? "已处理 " + count + " 个" : "已处理 " + count + "/"
+            + total.longValue() + " 个");
+      }
+    }
   }
 
   private String address(String name) {
@@ -415,6 +462,11 @@ public class CommandTools implements McpTools {
     } catch (IOException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  /** 文件参数允许的根目录（真实路径）。 */
+  public List<Path> roots() {
+    return guards.roots();
   }
 
   ToolSpec spec(String name) {

@@ -237,6 +237,8 @@ class AllCommandsContractTest {
     l.add(new Invocation("schema list", "schema", a("schema", "--list", "--format", "json"), null, 0));
     l.add(new Invocation("schema unknown", "schema", a("schema", "nosuch", "--format", "json"), null, 2));
     l.add(new Invocation("ui invalid port", "ui", a("ui", "--no-open", "--port", "-1", "--format", "json"), null, 2));
+    l.add(new Invocation("mcp missing root", "mcp", a("mcp", "--root", out("no-such-root"), "--format", "json"),
+        null, 2));
     return l;
   }
 
@@ -275,7 +277,8 @@ class AllCommandsContractTest {
     assertThat(commands).isNotEmpty();
     var invocations = invocations();
     for (String c : commands) {
-      if (!"ui".equals(c)) { // UiCommandTest 在独立生命周期内验证长期运行命令的成功契约。
+      // ui 和 mcp 是长期运行的命令：UiCommandTest、McpIT 在独立生命周期内验证成功契约。
+      if (!"ui".equals(c) && !"mcp".equals(c)) {
         assertThat(invocations).as("命令 %s 的成功调用", c)
             .anyMatch(i -> i.command().equals(c) && i.expectedExit() == 0);
       }

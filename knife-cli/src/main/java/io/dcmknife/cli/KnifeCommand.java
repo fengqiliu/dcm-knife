@@ -9,6 +9,7 @@ import io.dcmknife.cli.commands.EditCommand;
 import io.dcmknife.cli.commands.FindCommand;
 import io.dcmknife.cli.commands.GenCommand;
 import io.dcmknife.cli.commands.GetCommand;
+import io.dcmknife.cli.commands.McpCommand;
 import io.dcmknife.cli.commands.MoveCommand;
 import io.dcmknife.cli.commands.NodeCommand;
 import io.dcmknife.cli.commands.SchemaCommand;
@@ -32,7 +33,7 @@ import picocli.CommandLine.Spec;
         CharsetCommand.class, EditCommand.class, AnonCommand.class, GenCommand.class,
         EchoCommand.class, ScpCommand.class, StoreCommand.class,
         FindCommand.class, MoveCommand.class, GetCommand.class,
-        CapabilitiesCommand.class, SchemaCommand.class, UiCommand.class})
+        CapabilitiesCommand.class, SchemaCommand.class, UiCommand.class, McpCommand.class})
 public final class KnifeCommand implements Callable<Integer> {
   private final PrintStream out;
   private final PrintStream err;

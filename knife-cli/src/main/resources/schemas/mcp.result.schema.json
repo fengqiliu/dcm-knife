@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "mcp 的 result：mcp 运行时 stdout 只写 JSON-RPC 消息，不输出外层结构；只有启动失败（如 --root 不存在）时输出不含 result 的外层结构",
+  "type": "object",
+  "maxProperties": 0
+}
