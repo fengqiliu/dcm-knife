@@ -121,6 +121,10 @@ class BackgroundServicesTest {
       }
     });
     assertThat(status.toString()).doesNotContain("PID-1");
+    // 事件在接收时就已遮蔽，status 仍须在 _meta 中告知
+    ToolResult statusResult = call("scp_store_status", "{}");
+    assertThat(statusResult.meta()).as("status 的 _meta").isNotNull();
+    assertThat(statusResult.meta().path("dcmknife/masked").asBoolean()).isTrue();
 
     ToolResult stopped = call("scp_store_stop", "{}");
     assertThat(stopped.isError()).as(stopped.structured().toString()).isFalse();

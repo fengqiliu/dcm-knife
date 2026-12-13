@@ -39,6 +39,8 @@ final class BackgroundServices {
     final CompletableFuture<Integer> started = new CompletableFuture<>();
     final CompletableFuture<ObjectNode> finished = new CompletableFuture<>();
     long total;
+    /** 是否有事件在接收时被遮蔽过；status 据此在 _meta 中标记。 */
+    boolean masked;
 
     synchronized void onLine(String line) {
       JsonNode node;
@@ -53,8 +55,8 @@ final class BackgroundServices {
       if ("scp_started".equals(event.path("event").asText())) {
         started.complete(event.path("port").asInt());
       }
-      if (!tools.allowPhi) {
-        PhiMasker.mask(event);
+      if (!tools.allowPhi && PhiMasker.mask(event)) {
+        masked = true;
       }
       events.addLast(event);
       total++;
@@ -198,7 +200,7 @@ final class BackgroundServices {
     if (done != null && !done.path("ok").asBoolean(false)) {
       return failed(false, done.deepCopy());
     }
-    return masked(service.status());
+    return masked(service);
   }
 
   private ToolResult status(String type, JsonNode arguments) {
@@ -215,7 +217,7 @@ final class BackgroundServices {
       none.put("truncated", false);
       return new ToolResult(none, false, null);
     }
-    return masked(s.status());
+    return masked(s);
   }
 
   private ToolResult stop(String type, JsonNode arguments) {
@@ -261,9 +263,15 @@ final class BackgroundServices {
     return new ToolResult(wrapped, true, inner.meta());
   }
 
-  private ToolResult masked(ObjectNode node) {
-    ObjectNode copy = node.deepCopy();
-    ObjectNode meta = !tools.allowPhi && PhiMasker.mask(copy) ? CommandTools.maskedMeta() : null;
+  private ToolResult masked(Service service) {
+    ObjectNode copy;
+    boolean maskedBefore;
+    synchronized (service) {
+      copy = service.status().deepCopy();
+      maskedBefore = service.masked;
+    }
+    boolean maskedNow = !tools.allowPhi && PhiMasker.mask(copy);
+    ObjectNode meta = maskedBefore || maskedNow ? CommandTools.maskedMeta() : null;
     boolean error = copy.has("ok") && !copy.path("ok").asBoolean(false);
     return new ToolResult(copy, error, meta);
   }
