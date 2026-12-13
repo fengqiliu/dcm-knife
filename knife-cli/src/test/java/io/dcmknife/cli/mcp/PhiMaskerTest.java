@@ -129,6 +129,20 @@ class PhiMaskerTest {
   }
 
   @Test
+  void mppsAndCommitEventsAreMasked() throws Exception {
+    ObjectNode mpps = (ObjectNode) M.readTree("{\"event\":\"mpps_received\",\"op\":\"create\","
+        + "\"sopInstanceUid\":\"1.2.3\",\"worklistMatch\":{\"matched\":true,\"by\":\"accessionNumber\","
+        + "\"accessionNumber\":\"ACC1\",\"patientId\":\"P9\",\"patientName\":\"张^三\"},\"findings\":[]}");
+    assertThat(PhiMasker.mask(mpps)).isTrue();
+    assertThat(mpps.at("/worklistMatch/patientId").asText()).isEqualTo("***");
+    assertThat(mpps.at("/worklistMatch/patientName").asText()).isEqualTo("***");
+    assertThat(mpps.at("/worklistMatch/accessionNumber").asText()).isEqualTo("ACC1");
+    ObjectNode commit = (ObjectNode) M.readTree("{\"event\":\"commit_report\",\"transactionUid\":\"1.2\","
+        + "\"failures\":[{\"sopInstanceUid\":\"1.2.3\",\"reason\":\"0x0112\"}],\"ok\":true}");
+    assertThat(PhiMasker.mask(commit)).as("承诺事件不含身份信息").isFalse();
+  }
+
+  @Test
   void eventFieldsNamedLikeKeywordsAreMasked() throws Exception {
     ObjectNode event = (ObjectNode) M.readTree("{\"event\":\"file_stored\",\"patientId\":\"P9\","
         + "\"sopInstanceUid\":\"1.2.3\",\"callingAet\":\"CT01\"}");

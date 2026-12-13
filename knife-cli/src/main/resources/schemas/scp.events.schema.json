@@ -35,6 +35,18 @@
         "indexed": {
           "type": "integer",
           "minimum": 0
+        },
+        "commit": {
+          "type": "boolean",
+          "description": "scp store 启用了存储承诺（Storage Commitment Push Model SCP）"
+        },
+        "mpps": {
+          "type": "boolean",
+          "description": "scp mwl 启用了 MPPS 接收"
+        },
+        "mppsDir": {
+          "type": "string",
+          "description": "MPPS 的保存目录"
         }
       },
       "required": [
@@ -60,6 +72,10 @@
             "outcome",
             "timings"
           ]
+        },
+        "outbound": {
+          "type": "boolean",
+          "description": "本机为服务发起的关联（如存储承诺回报），不计入关联数和退出条件"
         }
       },
       "required": [
@@ -324,6 +340,251 @@
         "failed",
         "warning",
         "canceled"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "commit_request"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "callingAet": {
+          "type": "string"
+        },
+        "transactionUid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "pattern": "^0x[0-9A-F]{4}$",
+          "description": "请求无效时回给对方的状态；有效请求没有此字段"
+        },
+        "diagnosis": {
+          "type": "string",
+          "description": "请求无效时的中文原因"
+        }
+      },
+      "required": [
+        "callingAet",
+        "transactionUid",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "commit_report"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "transactionUid": {
+          "type": "string"
+        },
+        "succeeded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failures": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "required": [
+              "sopInstanceUid",
+              "sopClassUid",
+              "reason",
+              "reasonText"
+            ],
+            "properties": {
+              "sopInstanceUid": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sopClassUid": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "pattern": "^0x[0-9A-F]{4}$"
+              },
+              "reasonText": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "failuresTruncated": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "same",
+            "new"
+          ]
+        },
+        "destination": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "回报对象 AE@主机:端口；没能确定目标时为 null"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "diagnosis": {
+          "type": "string",
+          "description": "回报失败时的中文原因和建议"
+        }
+      },
+      "required": [
+        "transactionUid",
+        "succeeded",
+        "failed",
+        "failures",
+        "failuresTruncated",
+        "mode",
+        "destination",
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "mpps_received"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "create",
+            "set"
+          ]
+        },
+        "sopInstanceUid": {
+          "type": "string"
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "处理后的 Performed Procedure Step Status"
+        },
+        "callingAet": {
+          "type": "string"
+        },
+        "responseStatus": {
+          "type": "string",
+          "pattern": "^0x[0-9A-F]{4}$"
+        },
+        "messageZh": {
+          "type": "string",
+          "description": "被拒绝时的中文原因"
+        },
+        "worklistMatch": {
+          "type": "object",
+          "required": [
+            "matched",
+            "by",
+            "accessionNumber",
+            "patientId",
+            "patientName"
+          ],
+          "properties": {
+            "matched": {
+              "type": "boolean"
+            },
+            "by": {
+              "enum": [
+                "accessionNumber",
+                "scheduledProcedureStepId",
+                "studyInstanceUid",
+                null
+              ]
+            },
+            "accessionNumber": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "patientId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "patientName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "level",
+              "code",
+              "messageZh"
+            ],
+            "properties": {
+              "level": {
+                "enum": [
+                  "error",
+                  "warn"
+                ]
+              },
+              "code": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]*$"
+              },
+              "messageZh": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "op",
+        "sopInstanceUid",
+        "status",
+        "callingAet",
+        "responseStatus",
+        "findings"
       ],
       "additionalProperties": false
     }

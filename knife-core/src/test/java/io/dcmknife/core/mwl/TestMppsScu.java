@@ -16,16 +16,16 @@ import org.dcm4che3.net.pdu.AAssociateRQ;
 import org.dcm4che3.net.pdu.PresentationContext;
 
 /** 测试用的 MPPS SCU（模拟设备），直接使用 dcm4che，不依赖被测代码。 */
-final class TestMppsScu implements AutoCloseable {
+public final class TestMppsScu implements AutoCloseable {
   /** 响应的状态和命令集。 */
-  record Rsp(int status, Attributes command) {}
+  public record Rsp(int status, Attributes command) {}
 
   private final Device device = new Device("test-mpps-scu");
   private final ExecutorService executor = Executors.newCachedThreadPool();
   private final ScheduledExecutorService scheduled = Executors.newSingleThreadScheduledExecutor();
   private final Association as;
 
-  TestMppsScu(int port, String calledAet) throws Exception {
+  public TestMppsScu(int port, String calledAet) throws Exception {
     Connection local = new Connection();
     ApplicationEntity ae = new ApplicationEntity("CT01");
     device.addConnection(local);
@@ -49,13 +49,13 @@ final class TestMppsScu implements AutoCloseable {
     }
   }
 
-  Rsp create(String iuid, Attributes attrs) throws Exception {
+  public Rsp create(String iuid, Attributes attrs) throws Exception {
     DimseRSP rsp = as.ncreate(UID.ModalityPerformedProcedureStep, iuid, attrs, null);
     rsp.next();
     return new Rsp(rsp.getCommand().getInt(Tag.Status, -1), rsp.getCommand());
   }
 
-  Rsp set(String iuid, Attributes attrs) throws Exception {
+  public Rsp set(String iuid, Attributes attrs) throws Exception {
     DimseRSP rsp = as.nset(UID.ModalityPerformedProcedureStep, iuid, attrs, null);
     rsp.next();
     return new Rsp(rsp.getCommand().getInt(Tag.Status, -1), rsp.getCommand());
