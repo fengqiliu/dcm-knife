@@ -205,6 +205,27 @@ public final class QrIndex implements AutoCloseable {
     });
   }
 
+  /**
+   * 按 SOP Instance UID 查找 {@code root} 下的记录（走 {@code instance_sop} 索引，不做全表扫描）。
+   * 不检查文件是否仍在。
+   */
+  public List<io.dcmknife.core.stgcmt.CommitLookup.Found> findBySopInstanceUid(Path root, String sopIuid) {
+    String rootKey = rootKey(root, false);
+    return read(c -> {
+      List<io.dcmknife.core.stgcmt.CommitLookup.Found> out = new ArrayList<>();
+      try (var st = c.prepareStatement("SELECT sop_cuid, path FROM instance INDEXED BY instance_sop WHERE sop_iuid = ? AND " + UNDER)) {
+        st.setString(1, sopIuid);
+        bindUnder(st, 2, rootKey);
+        try (var rs = st.executeQuery()) {
+          while (rs.next()) {
+            out.add(new io.dcmknife.core.stgcmt.CommitLookup.Found(rs.getString(1), Path.of(rs.getString(2))));
+          }
+        }
+      }
+      return out;
+    });
+  }
+
   /** 在锁内使用连接执行只读操作。 */
   public <T> T read(SqlFunction<T> fn) {
     return withLock(fn);
