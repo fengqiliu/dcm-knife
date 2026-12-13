@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -33,11 +34,14 @@ public final class McpServer {
       List.of("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05");
 
   private static final long STOP_WAIT_SECONDS = 30;
+  /** 等待人回答确认请求的最长时间；超时按取消处理。 */
+  static final Duration ELICITATION_TIMEOUT = Duration.ofMinutes(10);
 
   private final InputStream in;
   private final JsonRpc rpc;
   private final McpTools tools;
   private final McpOptions options;
+  private final Duration elicitationTimeout;
   private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
     Thread t = new Thread(r, "dcmknife-mcp-call");
     t.setDaemon(true);
@@ -63,6 +67,11 @@ public final class McpServer {
   }
 
   public McpServer(InputStream in, PrintStream out, McpTools tools, McpOptions options) {
+    this(in, out, tools, options, ELICITATION_TIMEOUT);
+  }
+
+  McpServer(InputStream in, PrintStream out, McpTools tools, McpOptions options, Duration elicitationTimeout) {
+    this.elicitationTimeout = elicitationTimeout;
     this.in = in;
     this.rpc = new JsonRpc(out);
     this.tools = tools;
@@ -267,6 +276,7 @@ public final class McpServer {
         ObjectNode params = JsonRpc.NODES.objectNode().put("message", message);
         params.set("requestedSchema", requestedSchema);
         rpc.send(JsonRpc.request(id, "elicitation/create", params));
+        long deadline = System.nanoTime() + elicitationTimeout.toNanos();
         try {
           while (true) {
             try {
@@ -274,7 +284,8 @@ public final class McpServer {
               JsonNode result = msg.get("result");
               return result != null && result.isObject() ? result : cancelAnswer();
             } catch (TimeoutException e) {
-              if (call.stop.stopped() || closed) {
+              // 调用被取消、服务退出或超过等待上限（默认 10 分钟）都按取消处理，返回原来的确认错误
+              if (call.stop.stopped() || closed || System.nanoTime() - deadline >= 0) {
                 return cancelAnswer();
               }
             }

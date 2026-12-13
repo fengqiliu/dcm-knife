@@ -129,10 +129,14 @@ class McpServerTest {
   private CompletableFuture<Integer> serving;
 
   private void start() throws IOException {
+    start(McpServer.ELICITATION_TIMEOUT);
+  }
+
+  private void start(java.time.Duration elicitationTimeout) throws IOException {
     var in = new PipedInputStream(1 << 16);
     client = new PipedOutputStream(in);
     var out = new PrintStream(sink, true, StandardCharsets.UTF_8);
-    var server = new McpServer(in, out, tools, new McpOptions("9.9.9", "说明"));
+    var server = new McpServer(in, out, tools, new McpOptions("9.9.9", "说明"), elicitationTimeout);
     serving = CompletableFuture.supplyAsync(server::serve);
   }
 
@@ -294,6 +298,18 @@ class McpServerTest {
     JsonNode r = next();
     assertThat(r.path("id").asInt()).isEqualTo(9);
     assertThat(r.at("/result/structuredContent/result/answer/action").asText()).isEqualTo("accept");
+  }
+
+  @Test
+  void unansweredElicitationTimesOutAsCancel() throws Exception {
+    assertThat(McpServer.ELICITATION_TIMEOUT).isEqualTo(java.time.Duration.ofMinutes(10));
+    start(java.time.Duration.ofMillis(300));
+    initialize(true);
+    send("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"ask\"}}");
+    assertThat(next().path("method").asText()).isEqualTo("elicitation/create");
+    JsonNode r = next();
+    assertThat(r.path("id").asInt()).isEqualTo(9);
+    assertThat(r.at("/result/structuredContent/result/answer/action").asText()).isEqualTo("cancel");
   }
 
   @Test
