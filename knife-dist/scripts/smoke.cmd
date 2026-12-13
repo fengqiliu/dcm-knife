@@ -106,18 +106,28 @@ echo SMOKE FAIL: unexpected package layout (work dir: %ROOT%) 1>&2
 exit /b 1
 :fail_version
 echo SMOKE FAIL: version did not succeed (see %WORK%\version.out and version.err) 1>&2
+if exist "%WORK%\version.out" type "%WORK%\version.out" 1>&2
+if exist "%WORK%\version.err" type "%WORK%\version.err" 1>&2
 exit /b 1
 :fail_port
 echo SMOKE FAIL: scp store did not report a port (see %WORK%\scp.out and scp.err) 1>&2
+if exist "%WORK%\scp.out" type "%WORK%\scp.out" 1>&2
+if exist "%WORK%\scp.err" type "%WORK%\scp.err" 1>&2
 exit /b 1
 :fail_echo
 echo SMOKE FAIL: echo to port %PORT% did not succeed (see %WORK%\echo.out and echo.err) 1>&2
+if exist "%WORK%\echo.out" type "%WORK%\echo.out" 1>&2
+if exist "%WORK%\echo.err" type "%WORK%\echo.err" 1>&2
 exit /b 1
 :fail_scp
 echo SMOKE FAIL: scp store did not finish ok (see %WORK%\scp.out and scp.err) 1>&2
+if exist "%WORK%\scp.out" type "%WORK%\scp.out" 1>&2
+if exist "%WORK%\scp.err" type "%WORK%\scp.err" 1>&2
 exit /b 1
 :fail_qr
 echo SMOKE FAIL: scp qr --reindex-only did not succeed (see %WORK%\qr.out and qr.err) 1>&2
+if exist "%WORK%\qr.out" type "%WORK%\qr.out" 1>&2
+if exist "%WORK%\qr.err" type "%WORK%\qr.err" 1>&2
 exit /b 1
 :fail_sqlite_tmp
 echo SMOKE FAIL: sqlite native library was extracted to the temp directory instead of lib\native 1>&2
