@@ -58,6 +58,11 @@ class CommandToolsTest {
     List<String> expected = new ArrayList<>();
     caps.at("/result/commands").forEach(c -> leaves(c, "", expected));
     expected.removeAll(List.of("ui", "mcp", "scp_store", "scp_mwl", "scp_qr"));
+    for (String type : List.of("store", "mwl", "qr")) {
+      for (String action : List.of("start", "status", "stop")) {
+        expected.add("scp_" + type + "_" + action);
+      }
+    }
     assertThat(byName.keySet()).containsExactlyInAnyOrderElementsOf(expected);
     assertThat(byName.keySet()).contains("echo", "find", "node_add", "charset_check", "dump", "store");
     assertThat(byName.get("echo").path("description").asText()).contains("C-ECHO");

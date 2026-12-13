@@ -87,6 +87,7 @@ public class CommandTools implements McpTools {
   protected final boolean allowPhi;
   private final Map<String, ToolSpec> specs = new LinkedHashMap<>();
   private final Map<String, ObjectNode> outputSchemas = new LinkedHashMap<>();
+  private final BackgroundServices background;
 
   /**
    * @param home 便携目录，每次调用以 {@code --home} 传给命令
@@ -112,6 +113,7 @@ public class CommandTools implements McpTools {
         specs.put(spec.name(), spec);
       }
     }
+    this.background = new BackgroundServices(this);
   }
 
   @Override
@@ -120,14 +122,22 @@ public class CommandTools implements McpTools {
     for (ToolSpec spec : specs.values()) {
       tools.add(definition(spec, spec.name()));
     }
+    tools.addAll(background.list());
     return tools;
+  }
+
+  /** 停止全部后台服务。 */
+  @Override
+  public void close() {
+    background.closeAll();
   }
 
   @Override
   public ToolResult call(String name, JsonNode arguments, CallContext ctx) {
     ToolSpec spec = specs.get(name);
     if (spec == null) {
-      throw new McpError(McpError.INVALID_PARAMS, "未知工具：" + name);
+      return background.call(name, arguments)
+          .orElseThrow(() -> new McpError(McpError.INVALID_PARAMS, "未知工具：" + name));
     }
     List<String> argv;
     try {
@@ -294,6 +304,10 @@ public class CommandTools implements McpTools {
    * {@code --format json --home <home>}，最后在 {@code --} 之后放位置参数，避免值被当成选项。
    */
   List<String> argv(ToolSpec spec, JsonNode arguments) {
+    return argv(spec, arguments, "json");
+  }
+
+  List<String> argv(ToolSpec spec, JsonNode arguments, String format) {
     List<String> argv = new ArrayList<>(spec.path());
     List<String> positionals = new ArrayList<>();
     Iterator<String> names = arguments.fieldNames();
@@ -324,7 +338,7 @@ public class CommandTools implements McpTools {
       }
     }
     argv.add("--format");
-    argv.add(format());
+    argv.add(format);
     argv.add("--home");
     argv.add(home.toString());
     if (!positionals.isEmpty()) {
@@ -332,11 +346,6 @@ public class CommandTools implements McpTools {
       argv.addAll(positionals);
     }
     return argv;
-  }
-
-  /** 输出格式参数；进度通知需要逐行事件时由子类改为 jsonl。 */
-  protected String format() {
-    return "json";
   }
 
   private static List<String> values(Param p, JsonNode v) {
