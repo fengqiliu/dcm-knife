@@ -1,0 +1,106 @@
+name: Nightly
+
+# DCMTK interoperability and 100000-file scale checks: too slow for every push, run once a night
+# (02:00 Beijing time) or by hand from the Actions tab.
+
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  interop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install DCMTK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dcmtk
+          echo "DCMTK_BIN=$(dirname "$(command -v storescp)")" >> "$GITHUB_ENV"
+      - name: Prepare the sample worklist for wlmscpfs
+        # DcmtkInteropIT queries the called AE DCMKNIFE; without samples scenario 5 is skipped.
+        run: |
+          wlm="$RUNNER_TEMP/wlm/DCMKNIFE"
+          mkdir -p "$wlm"
+          for f in $(dpkg -L dcmtk 2>/dev/null | grep -E '/wlistdb/.*\.(wl|dump)$'); do
+            case "$f" in
+              *.wl) cp "$f" "$wlm/" ;;
+              *.dump) dump2dcm "$f" "$wlm/$(basename "$f" .dump).wl" ;;
+            esac
+          done
+          if ls "$wlm"/*.wl >/dev/null 2>&1; then
+            touch "$wlm/lockfile"
+            echo "DCMTK_WLM_DIR=$RUNNER_TEMP/wlm" >> "$GITHUB_ENV"
+            echo "worklist samples: $(ls "$wlm" | wc -l)"
+          else
+            echo "no DCMTK worklist samples found; the wlmscpfs scenario will be skipped"
+          fi
+      - name: mvn -Pinterop verify
+        run: mvn -B -ntp -Pinterop verify
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-reports
+          path: |
+            **/target/surefire-reports
+            **/target/failsafe-reports
+          retention-days: 7
+
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: mvn -Pscale verify
+        run: mvn -B -ntp -Pscale verify
+      - name: Cache jlink JDKs
+        uses: actions/cache@v4
+        with:
+          path: knife-dist/jdks
+          key: jdks-${{ hashFiles('knife-dist/scripts/fetch-jdks.sh') }}
+      - name: Cache OpenCV artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository/org/weasis
+            ~/.m2/repository/org/dcm4che/dcm4che-imageio-opencv
+          key: opencv-${{ hashFiles('knife-dist/pom.xml') }}
+      - name: Build ZIPs
+        run: |
+          sh knife-dist/scripts/fetch-jdks.sh
+          mvn -B -ntp -Pdist -DskipTests package
+      - name: 100000-instance package check
+        run: python knife-dist/scripts/phase3-smoke.py knife-dist/target/dcmknife-*-linux-x64.zip --scale
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scale-reports
+          path: |
+            **/target/surefire-reports
+            **/target/failsafe-reports
+          retention-days: 7
