@@ -269,7 +269,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Query/Retrieve Level；为 null 时 jsonl 中省略该字段"
         },
         "keys": {
           "type": "object"
@@ -282,7 +283,6 @@
       "required": [
         "callingAet",
         "model",
-        "level",
         "keys",
         "matches"
       ],
@@ -309,7 +309,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "C-MOVE 的目标 AE；为 null 时 jsonl 中省略该字段"
         },
         "instances": {
           "type": "integer",
@@ -334,7 +335,6 @@
       "required": [
         "callingAet",
         "op",
-        "destination",
         "instances",
         "completed",
         "failed",
@@ -358,7 +358,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "请求中的 Transaction UID；为 null 时 jsonl 中省略该字段"
         },
         "count": {
           "type": "integer",
@@ -376,7 +377,6 @@
       },
       "required": [
         "callingAet",
-        "transactionUid",
         "count"
       ],
       "additionalProperties": false
@@ -450,7 +450,7 @@
             "string",
             "null"
           ],
-          "description": "回报对象 AE@主机:端口；没能确定目标时为 null"
+          "description": "回报对象 AE@主机:端口；没能确定目标时为 null（jsonl 中省略该字段）"
         },
         "ok": {
           "type": "boolean"
@@ -467,7 +467,6 @@
         "failures",
         "failuresTruncated",
         "mode",
-        "destination",
         "ok"
       ],
       "additionalProperties": false
@@ -494,7 +493,7 @@
             "string",
             "null"
           ],
-          "description": "处理后的 Performed Procedure Step Status"
+          "description": "处理后的 Performed Procedure Step Status；为 null 时 jsonl 中省略该字段"
         },
         "callingAet": {
           "type": "string"
@@ -510,11 +509,7 @@
         "worklistMatch": {
           "type": "object",
           "required": [
-            "matched",
-            "by",
-            "accessionNumber",
-            "patientId",
-            "patientName"
+            "matched"
           ],
           "properties": {
             "matched": {
@@ -547,7 +542,8 @@
               ]
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "description": "与工作列表的对照；值为 null 的字段在 jsonl 中省略"
         },
         "findings": {
           "type": "array",
@@ -581,7 +577,6 @@
       "required": [
         "op",
         "sopInstanceUid",
-        "status",
         "callingAet",
         "responseStatus",
         "findings"
