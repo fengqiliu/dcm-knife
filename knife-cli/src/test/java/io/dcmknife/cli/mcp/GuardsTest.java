@@ -76,6 +76,14 @@ class GuardsTest {
   }
 
   @Test
+  void builtinTemplatePrefixIsCaseSensitiveLikeGenerator() throws Exception {
+    ToolResult r = call("gen", "{\"template\":\"BUILTIN:x\",\"output\":\"" + j(home.resolve("data/g")) + "\"}");
+    assertInvalid(r);
+    // 按路径检查：Windows 上是无效路径，其他平台是相对路径、不在允许的目录中
+    assertThat(r.structured().at("/error/message").asText()).containsPattern("无效的路径|不在允许的目录中");
+  }
+
+  @Test
   void explicitRootsReplaceTheDefault() throws Exception {
     tools = new CommandTools(home, List.of(outside), new PrintStream(OutputStream.nullOutputStream()));
     Path file = TestDicom.ct().write(outside.resolve("a.dcm"));

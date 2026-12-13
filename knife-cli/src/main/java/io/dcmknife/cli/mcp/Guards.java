@@ -78,7 +78,7 @@ final class Guards {
       }
       for (JsonNode item : v.isArray() ? v : List.of(v)) {
         String value = item.asText();
-        if (property.equals("template") && value.toLowerCase(Locale.ROOT).startsWith("builtin:")) {
+        if (property.equals("template") && value.startsWith("builtin:")) {
           continue;
         }
         Optional<String> outside = outsideRoots(value);
