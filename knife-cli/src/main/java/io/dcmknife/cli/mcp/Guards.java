@@ -40,13 +40,20 @@ final class Guards {
   private final Path home;
   private final List<Path> roots;
 
-  /** @param roots 允许的根目录；为空时只允许 {@code <home>/data} */
+  /**
+   * @param roots 允许的根目录；{@code <home>/data} 总是允许（get、scp_store 等默认输出到其下），给出的目录在它之前。
+   *     {@code <home>/data} 不存在时与其他不存在的路径一样，按最近存在的上级的真实路径计算
+   */
   Guards(Path home, List<Path> roots) {
     this.home = home;
-    List<Path> given = roots.isEmpty() ? List.of(AppPaths.resolve(home, null).data()) : roots;
+    List<Path> given = new ArrayList<>(roots);
+    given.add(AppPaths.resolve(home, null).data());
     List<Path> real = new ArrayList<>();
     for (Path r : given) {
-      real.add(realPath(r));
+      Path p = realPath(r);
+      if (!real.contains(p)) {
+        real.add(p);
+      }
     }
     this.roots = List.copyOf(real);
   }

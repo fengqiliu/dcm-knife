@@ -79,7 +79,7 @@
 
 ### 文件访问范围
 
-- `--root` 可重复；未给出时默认只允许 home 下的 `data/`。
+- `--root` 可重复；home 下的 `data/` 总是允许（get、scp store 等默认输出到其下，给了 `--root` 也要能继续处理这些文件），未给出 `--root` 时只允许它。
 - 带文件或目录参数的工具（dump、charset、edit、anon、gen、store、get 的输出目录、scp 的存储目录等）调用前检查参数解析后的真实路径都在允许的根之下，否则返回 `INVALID_ARGUMENT`，不执行命令。检查对象由命令元数据中标为路径的参数决定。
 
 ### 测试

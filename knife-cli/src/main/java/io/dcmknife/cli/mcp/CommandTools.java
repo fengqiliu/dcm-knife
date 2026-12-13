@@ -97,7 +97,7 @@ public class CommandTools implements McpTools {
     this(home, List.of(), diagnostics);
   }
 
-  /** @param roots 文件参数允许的根目录；为空时只允许 {@code <home>/data} */
+  /** @param roots 文件参数允许的根目录；{@code <home>/data} 总是允许 */
   public CommandTools(Path home, List<Path> roots, PrintStream diagnostics) {
     this(home, roots, false, diagnostics);
   }

@@ -84,12 +84,19 @@ class GuardsTest {
   }
 
   @Test
-  void explicitRootsReplaceTheDefault() throws Exception {
+  void explicitRootsAlsoAllowHomeData(@TempDir Path elsewhere) throws Exception {
     tools = new CommandTools(home, List.of(outside), new PrintStream(OutputStream.nullOutputStream()));
     Path file = TestDicom.ct().write(outside.resolve("a.dcm"));
     assertThat(call("dump", "{\"paths\":[\"" + j(file) + "\"]}").isError()).isFalse();
-    Path data = TestDicom.ct().write(home.resolve("data/a.dcm"));
-    assertInvalid(call("dump", "{\"paths\":[\"" + j(data) + "\"]}"));
+    // get、scp_store 等默认输出到 <home>/data 下，给了 --root 也要能继续处理这些文件
+    Path data = TestDicom.ct().write(home.resolve("data/retrieved/a.dcm"));
+    ToolResult r = call("dump", "{\"paths\":[\"" + j(data) + "\"]}");
+    assertThat(r.isError()).as(r.structured().toString()).isFalse();
+    assertThat(tools.roots()).contains(Guards.realPath(home.resolve("data")));
+    Path other = TestDicom.ct().write(elsewhere.resolve("a.dcm"));
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(other) + "\"]}"));
+    Path config = TestDicom.ct().write(home.resolve("config/a.dcm"));
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(config) + "\"]}"));
   }
 
   @Test
