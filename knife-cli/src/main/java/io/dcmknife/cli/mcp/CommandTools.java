@@ -97,7 +97,7 @@ public class CommandTools implements McpTools {
     this(home, List.of(), diagnostics);
   }
 
-  /** @param roots 文件参数允许的根目录；为空时只允许 {@code <home>/data} */
+  /** @param roots 文件参数允许的根目录；{@code <home>/data} 总是允许 */
   public CommandTools(Path home, List<Path> roots, PrintStream diagnostics) {
     this(home, roots, false, diagnostics);
   }
@@ -177,14 +177,14 @@ public class CommandTools implements McpTools {
     if (at < 0) {
       return envelope;
     }
-    String node = message.substring(at + CONFIRM_FLAG.length()).strip();
+    // ProductionGuard 的消息以 --confirm-production <节点名> 结尾；节点名可以以空白结尾，原样取出，不能 strip
+    String node = message.substring(at + CONFIRM_FLAG.length());
     if (!ctx.elicitation().supported()) {
       error.put("message", message + "。当前 MCP 客户端不支持确认请求：向生产节点发送需要由人在命令行中执行，并加上 "
           + CONFIRM_FLAG + node);
       return envelope;
     }
-    String question = "dcmknife 请求向生产节点 " + node + address(node) + " 执行 " + String.join(" ", spec.path())
-        + "，参数：" + arguments + "。确认执行吗？";
+    String question = confirmationMessage(node, address(node), spec.path(), arguments);
     ObjectNode schema = JsonRpc.NODES.objectNode().put("type", "object");
     schema.putObject("properties").putObject("confirm").put("type", "boolean")
         .put("title", "确认向生产节点 " + node + " 执行")
@@ -197,6 +197,40 @@ public class CommandTools implements McpTools {
     List<String> confirmed = new ArrayList<>(argv);
     confirmed.add(spec.path().size(), "--confirm-production=" + node);
     return execute(confirmed, ctx.stop(), relay);
+  }
+
+  static final String AGENT_ARGUMENTS_LABEL = "以下为 Agent 提供的参数，仅供核对：";
+
+  /**
+   * 生产确认请求的文字。节点名和地址来自配置、操作来自工具名，由服务端写在前面；Agent 提供的参数放在单独标明的一节，
+   * 每个参数一行，键和值按 JSON 写出并转义换行等字符，Agent 不能借参数伪造新的段落或说明。
+   */
+  static String confirmationMessage(String node, String address, List<String> path, JsonNode arguments) {
+    StringBuilder b = new StringBuilder("dcmknife 请求向生产节点「").append(node).append("」").append(address)
+        .append(" 执行 ").append(String.join(" ", path)).append("。请核对节点和操作后确认。\n\n")
+        .append(AGENT_ARGUMENTS_LABEL);
+    if (arguments.isEmpty()) {
+      b.append("\n- （无）");
+    }
+    for (var it = arguments.fields(); it.hasNext(); ) {
+      var e = it.next();
+      b.append("\n- ").append(flat(e.getKey())).append(": ").append(flat(e.getValue().toString()));
+    }
+    return b.toString();
+  }
+
+  /** 把控制字符和 Unicode 行、段分隔符写成 \\uXXXX，结果只占一行。 */
+  private static String flat(String s) {
+    StringBuilder b = new StringBuilder(s.length());
+    s.codePoints().forEach(c -> {
+      int type = Character.getType(c);
+      if (Character.isISOControl(c) || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR) {
+        b.append(String.format("\\u%04X", c));
+      } else {
+        b.appendCodePoint(c);
+      }
+    });
+    return b.toString();
   }
 
   /** 支持进度通知的命令：它们的 jsonl 最后一行与 --format json 的结果相同。 */

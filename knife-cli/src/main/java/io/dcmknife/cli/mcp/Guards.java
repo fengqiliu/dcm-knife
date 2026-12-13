@@ -10,6 +10,7 @@ import io.dcmknife.core.scu.JobStore;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,13 +41,20 @@ final class Guards {
   private final Path home;
   private final List<Path> roots;
 
-  /** @param roots 允许的根目录；为空时只允许 {@code <home>/data} */
+  /**
+   * @param roots 允许的根目录；{@code <home>/data} 总是允许（get、scp_store 等默认输出到其下），给出的目录在它之前。
+   *     {@code <home>/data} 不存在时与其他不存在的路径一样，按最近存在的上级的真实路径计算
+   */
   Guards(Path home, List<Path> roots) {
     this.home = home;
-    List<Path> given = roots.isEmpty() ? List.of(AppPaths.resolve(home, null).data()) : roots;
+    List<Path> given = new ArrayList<>(roots);
+    given.add(AppPaths.resolve(home, null).data());
     List<Path> real = new ArrayList<>();
     for (Path r : given) {
-      real.add(realPath(r));
+      Path p = realPath(r);
+      if (!real.contains(p)) {
+        real.add(p);
+      }
     }
     this.roots = List.copyOf(real);
   }
@@ -112,20 +120,25 @@ final class Guards {
     return Optional.empty();
   }
 
+  /**
+   * 按系统的解析方式（先解析符号链接再处理 ..）和按文本规范化（先去掉 ..）各算一次真实路径，两者都要在允许的根之下：
+   * 系统打开文件用前者，命令内部可能按文本处理路径（例如 {@code normalize()} 后再拼接）。
+   */
   private Optional<String> outsideRoots(String value) {
-    Path real;
+    List<Path> candidates;
     try {
-      real = realPath(Path.of(value));
+      Path p = Path.of(value);
+      candidates = List.of(realPath(p), realPath(p.toAbsolutePath().normalize()));
     } catch (InvalidPathException | KnifeException e) {
       return Optional.of("无效的路径：" + value);
     }
-    for (Path root : roots) {
-      if (real.startsWith(root)) {
-        return Optional.empty();
+    for (Path real : candidates) {
+      if (roots.stream().noneMatch(real::startsWith)) {
+        return Optional.of("路径 " + value + " 不在允许的目录中；允许的目录：" + rootList()
+            + "（启动 dcmknife mcp 时用 --root 指定）");
       }
     }
-    return Optional.of("路径 " + value + " 不在允许的目录中；允许的目录：" + rootList()
-        + "（启动 dcmknife mcp 时用 --root 指定）");
+    return Optional.empty();
   }
 
   private String rootList() {
@@ -133,17 +146,21 @@ final class Guards {
   }
 
   /**
-   * 规范化的真实路径：解析为绝对路径并去掉 . 和 ..；存在时取 {@code toRealPath()}（解析符号链接、Windows 短路径和
-   * 大小写），不存在时取最近存在的上级的真实路径再接上其余部分。
+   * 真实路径，与系统打开路径时的解析一致：先不做文本规范化，找出最长的存在的前缀（POSIX 上 {@code link/..} 是链接目标的
+   * 上级，由系统解析），取其 {@code toRealPath()}（解析符号链接、Windows 短路径和大小写），再接上其余不存在的部分。
+   * 其余部分中没有符号链接，其中的 .. 按文本处理即可（从真实前缀往上退）。前缀用不跟随链接的方式判断存在，
+   * 指向不存在目标的符号链接因此 {@code toRealPath()} 失败而不被当作普通的不存在路径（写入它会在链接目标处创建文件）。
+   *
+   * @throws KnifeException 无法解析时（例如悬空的符号链接）
    */
   static Path realPath(Path p) {
-    Path abs = p.toAbsolutePath().normalize();
+    Path abs = p.toAbsolutePath();
     Path existing = abs;
-    while (existing != null && !Files.exists(existing)) {
+    while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
       existing = existing.getParent();
     }
     if (existing == null) {
-      return abs;
+      return abs.normalize();
     }
     try {
       Path real = existing.toRealPath();

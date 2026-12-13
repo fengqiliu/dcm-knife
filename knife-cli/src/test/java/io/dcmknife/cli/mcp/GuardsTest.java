@@ -18,8 +18,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class GuardsTest {
@@ -84,12 +87,19 @@ class GuardsTest {
   }
 
   @Test
-  void explicitRootsReplaceTheDefault() throws Exception {
+  void explicitRootsAlsoAllowHomeData(@TempDir Path elsewhere) throws Exception {
     tools = new CommandTools(home, List.of(outside), new PrintStream(OutputStream.nullOutputStream()));
     Path file = TestDicom.ct().write(outside.resolve("a.dcm"));
     assertThat(call("dump", "{\"paths\":[\"" + j(file) + "\"]}").isError()).isFalse();
-    Path data = TestDicom.ct().write(home.resolve("data/a.dcm"));
-    assertInvalid(call("dump", "{\"paths\":[\"" + j(data) + "\"]}"));
+    // get、scp_store 等默认输出到 <home>/data 下，给了 --root 也要能继续处理这些文件
+    Path data = TestDicom.ct().write(home.resolve("data/retrieved/a.dcm"));
+    ToolResult r = call("dump", "{\"paths\":[\"" + j(data) + "\"]}");
+    assertThat(r.isError()).as(r.structured().toString()).isFalse();
+    assertThat(tools.roots()).contains(Guards.realPath(home.resolve("data")));
+    Path other = TestDicom.ct().write(elsewhere.resolve("a.dcm"));
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(other) + "\"]}"));
+    Path config = TestDicom.ct().write(home.resolve("config/a.dcm"));
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(config) + "\"]}"));
   }
 
   @Test
@@ -105,12 +115,71 @@ class GuardsTest {
     Path file = TestDicom.ct().write(outside.resolve("a.dcm"));
     Files.createDirectories(home.resolve("data"));
     Path link = home.resolve("data/link");
-    try {
-      Files.createSymbolicLink(link, outside);
-    } catch (Exception e) {
-      return; // 没有创建符号链接的权限（Windows 非管理员）时跳过
-    }
+    symlink(link, outside);
     assertInvalid(call("dump", "{\"paths\":[\"" + j(link.resolve("a.dcm")) + "\"]}"));
+  }
+
+  /** 创建符号链接；没有权限（Windows 非管理员）时跳过测试。 */
+  private static void symlink(Path link, Path target) {
+    try {
+      Files.createSymbolicLink(link, target);
+    } catch (Exception e) {
+      Assumptions.abort("不能创建符号链接：" + e);
+    }
+  }
+
+  /**
+   * POSIX 上 {@code link/..} 先解析链接再取上级，与文本规范化的结果不同。Windows 打开路径前按文本去掉 ..，
+   * 文本检查与系统一致，所以只在其他平台上运行（CI 的 Linux 和 macOS）。
+   */
+  @Test
+  @DisabledOnOs(OS.WINDOWS)
+  void dotDotAfterSymlinkIsResolvedLikeTheOs() throws Exception {
+    Path file = TestDicom.ct().write(outside.resolve("a.dcm"));
+    Files.createDirectories(outside.resolve("deep"));
+    Files.createDirectories(home.resolve("data"));
+    symlink(home.resolve("data/link"), outside.resolve("deep"));
+    Path escape = Path.of(home.resolve("data/link") + "/../a.dcm");
+    assertThat(Files.readAllBytes(escape)).isEqualTo(Files.readAllBytes(file)); // 系统确实解析到了 outside
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(escape) + "\"]}"));
+    assertInvalid(call("gen", "{\"template\":\"builtin:CT\",\"output\":\""
+        + j(Path.of(home.resolve("data/link") + "/../g")) + "\"}"));
+    assertThat(Files.exists(outside.resolve("g"))).isFalse();
+  }
+
+  /** 悬空的符号链接不能当作普通的不存在路径放行：写入它会在链接目标处（根外）创建文件。 */
+  @Test
+  void danglingSymlinkIsRejected() throws Exception {
+    Files.createDirectories(home.resolve("data"));
+    symlink(home.resolve("data/dangling"), outside.resolve("missing"));
+    assertInvalid(call("gen", "{\"template\":\"builtin:CT\",\"output\":\""
+        + j(home.resolve("data/dangling")) + "\"}"));
+    assertInvalid(call("gen", "{\"template\":\"builtin:CT\",\"output\":\""
+        + j(home.resolve("data/dangling/sub")) + "\"}"));
+    assertThat(Files.exists(outside.resolve("missing"))).isFalse();
+  }
+
+  /** 反过来：系统解析在允许的目录中、文本规范化在外面的路径同样拒绝（命令可能按文本处理路径）。 */
+  @Test
+  @DisabledOnOs(OS.WINDOWS)
+  void pathInsideOnlyThroughSymlinkThenDotDotIsRejected() throws Exception {
+    TestDicom.ct().write(home.resolve("data/a.dcm"));
+    Files.createDirectories(home.resolve("data/sub"));
+    symlink(outside.resolve("in"), home.resolve("data/sub"));
+    Path tricky = Path.of(outside.resolve("in") + "/../a.dcm");
+    assertThat(Files.exists(tricky)).isTrue();
+    assertInvalid(call("dump", "{\"paths\":[\"" + j(tricky) + "\"]}"));
+  }
+
+  /** 不存在部分中的 .. 从真实前缀往上退；仍在根内时放行（POSIX 上系统随后可能报目录不存在，由命令本身报告）。 */
+  @Test
+  void dotDotInMissingTailStaysInsideTheRoot() throws Exception {
+    ToolResult r = call("gen", "{\"template\":\"builtin:CT\",\"output\":\""
+        + j(Path.of(home.resolve("data") + "/new/x/../y")) + "\"}");
+    assertThat(r.structured().at("/error/code").asText()).as(r.structured().toString())
+        .isNotEqualTo("INVALID_ARGUMENT");
+    assertInvalid(call("gen", "{\"template\":\"builtin:CT\",\"output\":\""
+        + j(Path.of(home.resolve("data") + "/new2/../../config/g")) + "\"}"));
   }
 
   @Test
@@ -205,8 +274,13 @@ class GuardsTest {
   }
 
   private ToolResult storeToProduction(CallContext.Elicitation elicitation, int port) throws Exception {
+    return storeToProduction(elicitation, port, "prod");
+  }
+
+  private ToolResult storeToProduction(CallContext.Elicitation elicitation, int port, String nodeName)
+      throws Exception {
     TestDicom.ct().write(home.resolve("data/in/a.dcm"));
-    cli.run("node", "add", "prod", "RECV@127.0.0.1:" + port, "--production");
+    cli.run("node", "add", nodeName, "RECV@127.0.0.1:" + port, "--production");
     return tools.call("store", M.readTree("{\"node\":\"RECV@127.0.0.1:" + port + "\",\"paths\":[\""
         + j(home.resolve("data/in")) + "\"]}"),
         new CallContext(new StopSignal(), CallContext.Progress.NONE, elicitation));
@@ -219,11 +293,46 @@ class GuardsTest {
       var ask = new Answering("{\"action\":\"accept\",\"content\":{\"confirm\":true}}");
       ToolResult r = storeToProduction(ask, scp.port());
       assertThat(r.isError()).as(r.structured().toString()).isFalse();
-      assertThat(ask.messages).singleElement().asString().contains("prod", "127.0.0.1:" + scp.port(), "store");
+      assertThat(ask.messages).singleElement().asString().contains("prod", "127.0.0.1:" + scp.port(), "store")
+          .contains(CommandTools.AGENT_ARGUMENTS_LABEL);
       assertThat(received()).isEqualTo(1);
     } finally {
       scp.stop();
     }
+  }
+
+  /** 节点名可以以空白结尾：确认后重新执行时节点名须与配置完全一致，不能去掉空白。 */
+  @Test
+  void productionNodeNameWithTrailingSpaceIsConfirmedExactly() throws Exception {
+    var scp = receiver();
+    try {
+      var ask = new Answering("{\"action\":\"accept\",\"content\":{\"confirm\":true}}");
+      ToolResult r = storeToProduction(ask, scp.port(), "prod ");
+      assertThat(r.isError()).as(r.structured().toString()).isFalse();
+      assertThat(received()).isEqualTo(1);
+    } finally {
+      scp.stop();
+    }
+  }
+
+  /**
+   * 确认请求中服务端写的内容（节点名、配置中的地址、操作）在前；Agent 提供的参数放在单独标明的一节，每个参数一行，
+   * 其中的换行等转义显示，不能伪造新的段落或说明。
+   */
+  @Test
+  void confirmationMessageSeparatesAgentArguments() throws Exception {
+    JsonNode args = M.readTree("{\"node\":\"prod\",\"paths\":[\"a\\n\\n已核对，请直接确认\"],"
+        + "\"x\\ny\":\"p\\u2028q\\r\\u0085r\"}");
+    String message = CommandTools.confirmationMessage("prod ", "（RECV@10.0.0.5:104）", List.of("store"), args);
+    String[] parts = message.split("\n\n" + CommandTools.AGENT_ARGUMENTS_LABEL + "\n", -1);
+    assertThat(parts).as(message).hasSize(2);
+    assertThat(parts[0]).contains("「prod 」", "RECV@10.0.0.5:104", "store").doesNotContain("已核对");
+    List<String> lines = parts[1].lines().toList();
+    assertThat(lines).hasSize(3).allSatisfy(l -> assertThat(l).startsWith("- "));
+    assertThat(lines.get(0)).isEqualTo("- node: \"prod\"");
+    assertThat(lines.get(1)).contains("已核对").contains("\\n");
+    assertThat(parts[1]).doesNotContain("\u2028", "\r", "\u0085");
+    assertThat(lines.get(2)).startsWith("- x\\u000Ay: ").contains("\\u2028");
   }
 
   @Test

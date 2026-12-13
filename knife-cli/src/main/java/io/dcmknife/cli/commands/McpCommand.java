@@ -29,9 +29,10 @@ import picocli.CommandLine.ParentCommand;
 @Command(name = "mcp", mixinStandardHelpOptions = true,
     description = "以 MCP 服务（stdio）运行，供 Claude Code、Claude Desktop 等 Agent 调用",
     footer = {"", "示例：",
-        "  claude mcp add dcmknife -- <解压目录>/dcmknife mcp --root D:\\影像",
+        "  claude mcp add dcmknife -- <解压目录>\\dcmknife.cmd mcp --root D:\\影像（Windows）",
+        "  claude mcp add dcmknife -- <解压目录>/dcmknife mcp --root /data/images（Linux、macOS）",
         "", "默认遮蔽患者姓名、ID 等身份信息，--allow-phi 关闭遮蔽；文件工具只能访问 --root 指定的目录"
-            + "（默认 便携目录/data）；向生产节点发送需要由人确认。"})
+            + "和 便携目录/data（总是允许）；向生产节点发送需要由人确认。"})
 public final class McpCommand implements Callable<Integer> {
   static final String NAME = "mcp";
 
@@ -39,7 +40,7 @@ public final class McpCommand implements Callable<Integer> {
   @Mixin GlobalOptions global;
 
   @Option(names = "--root", paramLabel = "<目录>",
-      description = "文件工具允许访问的目录，可重复（默认 便携目录/data）")
+      description = "文件工具允许访问的目录，可重复；便携目录/data 总是允许")
   List<Path> roots = new ArrayList<>();
 
   @Option(names = "--allow-phi", description = "不遮蔽返回给模型的患者身份信息（只在确有需要时由人开启）")
@@ -92,7 +93,8 @@ public final class McpCommand implements Callable<Integer> {
         "生产节点：工具参数中没有 --confirm-production。向生产节点（或与其主机和端口相同的临时地址、别名）执行"
             + " store、move 时，会向人发出确认请求；客户端不支持确认时返回 CONFIRMATION_REQUIRED，需要由人在命令行执行。"
             + "生产节点不能通过本服务删除或覆盖。",
-        "文件访问：文件和目录参数只能位于以下目录：" + roots + "。",
+        "文件访问：文件和目录参数只能位于以下目录：" + roots + "。其中便携目录下的 data 总是允许，get、scp_store 等"
+            + "不指定输出目录时写到它下面（如 data/retrieved、data/received），之后可以继续用 dump 等工具处理。",
         "模拟服务端：scp_store_start、scp_mwl_start、scp_qr_start 在后台启动，用对应的 _status 查看事件，_stop"
             + " 停止并取得汇总。");
   }
