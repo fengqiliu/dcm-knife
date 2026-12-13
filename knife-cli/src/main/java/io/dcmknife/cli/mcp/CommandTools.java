@@ -84,6 +84,7 @@ public class CommandTools implements McpTools {
   protected final Path home;
   protected final PrintStream diagnostics;
   protected final Guards guards;
+  protected final boolean allowPhi;
   private final Map<String, ToolSpec> specs = new LinkedHashMap<>();
   private final Map<String, ObjectNode> outputSchemas = new LinkedHashMap<>();
 
@@ -97,6 +98,12 @@ public class CommandTools implements McpTools {
 
   /** @param roots 文件参数允许的根目录；为空时只允许 {@code <home>/data} */
   public CommandTools(Path home, List<Path> roots, PrintStream diagnostics) {
+    this(home, roots, false, diagnostics);
+  }
+
+  /** @param allowPhi 为真时不遮蔽患者身份信息（只能由人在启动时设置） */
+  public CommandTools(Path home, List<Path> roots, boolean allowPhi, PrintStream diagnostics) {
+    this.allowPhi = allowPhi;
     this.home = home.toAbsolutePath().normalize();
     this.diagnostics = diagnostics;
     this.guards = new Guards(this.home, roots);
@@ -182,9 +189,17 @@ public class CommandTools implements McpTools {
     }
   }
 
-  /** 由命令外层结构得到工具结果：{@code ok:false} 时 isError 为真。 */
+  /** 由命令外层结构得到工具结果：{@code ok:false} 时 isError 为真；未开启 --allow-phi 时遮蔽患者身份信息。 */
   protected ToolResult result(ObjectNode envelope) {
-    return new ToolResult(envelope, !envelope.path("ok").asBoolean(false), null);
+    ObjectNode meta = null;
+    if (!allowPhi && PhiMasker.mask(envelope)) {
+      meta = maskedMeta();
+    }
+    return new ToolResult(envelope, !envelope.path("ok").asBoolean(false), meta);
+  }
+
+  static ObjectNode maskedMeta() {
+    return JsonRpc.NODES.objectNode().put("dcmknife/masked", true);
   }
 
   /** tools/list 中的定义。 */
