@@ -29,7 +29,8 @@ import picocli.CommandLine.ParentCommand;
 @Command(name = "mcp", mixinStandardHelpOptions = true,
     description = "以 MCP 服务（stdio）运行，供 Claude Code、Claude Desktop 等 Agent 调用",
     footer = {"", "示例：",
-        "  claude mcp add dcmknife -- <解压目录>/dcmknife mcp --root D:\\影像",
+        "  claude mcp add dcmknife -- <解压目录>\\dcmknife.cmd mcp --root D:\\影像（Windows）",
+        "  claude mcp add dcmknife -- <解压目录>/dcmknife mcp --root /data/images（Linux、macOS）",
         "", "默认遮蔽患者姓名、ID 等身份信息，--allow-phi 关闭遮蔽；文件工具只能访问 --root 指定的目录"
             + "和 便携目录/data（总是允许）；向生产节点发送需要由人确认。"})
 public final class McpCommand implements Callable<Integer> {
