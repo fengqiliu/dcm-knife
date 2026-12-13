@@ -16,13 +16,14 @@ public final class CommitEvaluator {
 
   public static CommitOutcome evaluate(List<CommitItem> items, CommitLookup lookup, CommitFaults faults) {
     CommitFaults f = faults == null ? CommitFaults.NONE : faults;
+    CommitLookup requestLookup = lookup.forRequest();
     List<CommitItem> ok = new ArrayList<>();
     List<CommitFailure> failed = new ArrayList<>();
     int position = 0;
     for (CommitItem item : items) {
       position++;
       Optional<CommitLookup.Found> found = item.sopInstanceUid() == null ? Optional.empty()
-          : lookup.find(item.sopInstanceUid());
+          : requestLookup.find(item.sopInstanceUid());
       if (found.isEmpty()) {
         failed.add(failure(item, NO_SUCH_OBJECT, "收图目录中没有这个实例，可能没有发送成功或发往了其他 AE"));
       } else if (!Files.isRegularFile(found.get().path())) {

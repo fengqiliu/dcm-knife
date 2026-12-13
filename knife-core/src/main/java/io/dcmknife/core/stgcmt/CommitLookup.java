@@ -14,12 +14,34 @@ public interface CommitLookup {
 
   Optional<Found> find(String sopInstanceUid);
 
-  /** 按 QR 索引查找，只认 {@code receiveDir} 下的记录；同一 UID 有多条时优先取文件仍在的一条。 */
+  /** 一次请求中使用的查找：可以预先做一次性的准备（如解析目录写法）。默认就是自己。 */
+  default CommitLookup forRequest() {
+    return this;
+  }
+
+  /**
+   * 按 QR 索引查找，只认 {@code receiveDir} 下的记录；同一 UID 有多条时优先取文件仍在的一条。收图目录可能在运行中
+   * 才创建，所以目录写法在每个请求开始时（{@link #forRequest()}）解析一次。
+   */
   static CommitLookup index(QrIndex index, Path receiveDir) {
-    return iuid -> {
-      var all = index.findBySopInstanceUid(receiveDir, iuid);
-      return all.stream().filter(f -> java.nio.file.Files.isRegularFile(f.path())).findFirst()
-          .or(() -> all.stream().findFirst());
+    return new CommitLookup() {
+      @Override
+      public Optional<Found> find(String sopInstanceUid) {
+        return forRequest().find(sopInstanceUid);
+      }
+
+      @Override
+      public CommitLookup forRequest() {
+        var lookup = index.sopLookup(receiveDir);
+        return iuid -> {
+          var all = lookup.apply(iuid);
+          if (all.size() <= 1) {
+            return all.stream().findFirst();
+          }
+          return all.stream().filter(f -> java.nio.file.Files.isRegularFile(f.path())).findFirst()
+              .or(() -> all.stream().findFirst());
+        };
+      }
     };
   }
 

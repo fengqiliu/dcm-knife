@@ -210,8 +210,14 @@ public final class QrIndex implements AutoCloseable {
    * 不检查文件是否仍在。
    */
   public List<io.dcmknife.core.stgcmt.CommitLookup.Found> findBySopInstanceUid(Path root, String sopIuid) {
+    return sopLookup(root).apply(sopIuid);
+  }
+
+  /** 与 {@link #findBySopInstanceUid} 相同，但目录写法只解析一次，供一次请求中逐个查找大量实例。 */
+  public java.util.function.Function<String, List<io.dcmknife.core.stgcmt.CommitLookup.Found>> sopLookup(
+      Path root) {
     String rootKey = rootKey(root, false);
-    return read(c -> {
+    return sopIuid -> read(c -> {
       List<io.dcmknife.core.stgcmt.CommitLookup.Found> out = new ArrayList<>();
       try (var st = c.prepareStatement(
           "SELECT sop_cuid, path FROM instance INDEXED BY instance_sop WHERE sop_iuid = ? AND " + UNDER)) {
