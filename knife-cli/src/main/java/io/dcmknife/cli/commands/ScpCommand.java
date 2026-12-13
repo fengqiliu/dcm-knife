@@ -224,6 +224,13 @@ public final class ScpCommand implements Callable<Integer> {
       List<KnifeWarning> warnings = new CopyOnWriteArrayList<>();
       EventSink sink = ScpRunner.counting(cond,
           withFirewallCheck(baseSink(ctx), warnings, FirewallAdvisor::checkIfWindows));
+      if (commit.enabled() && (exit.maxFiles != null || exit.maxAssociations != null)) {
+        var w = new KnifeWarning("COMMIT_STOPS_AT_LIMIT", (exit.maxFiles != null ? "--max-files" : "--max-associations")
+            + " 到数后立即停止监听；多数设备在收图之后另开关联发存储承诺请求（N-ACTION），届时已收不到",
+            "测试存储承诺时改用 --idle-timeout 或 --duration 控制退出");
+        warnings.add(w);
+        sink.emit(KnifeEvent.of("warning", warningData(w)));
+      }
       QrIndex index = null;
       if (!noIndex) {
         try {

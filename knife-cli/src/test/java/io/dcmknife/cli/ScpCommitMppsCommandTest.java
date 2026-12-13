@@ -88,6 +88,35 @@ class ScpCommitMppsCommandTest {
     assertThat(text.stdout()).doesNotContain("自动删除");
   }
 
+  /** 存储承诺与 --max-files/--max-associations 同用时提醒：到数即停止监听，收不到之后的承诺请求。 */
+  @Test
+  void commitWithCountLimitWarns(@TempDir Path d) {
+    for (String limit : new String[] {"--max-files", "--max-associations"}) {
+      var r = CliHarness.withTempHome().run("scp", "store", "--port", "0", "--bind", "127.0.0.1", "--duration",
+          "1", limit, "5", "--format", "jsonl", "--dir", d.toString());
+      assertThat(r.exitCode()).isZero();
+      var lines = r.stdoutJsonLines();
+      lines.subList(0, lines.size() - 1).forEach(l -> ContractAssertions.assertEventValid("scp", l));
+      assertThat(lines).as(limit).anySatisfy(l -> {
+        assertThat(l.path("event").asText()).isEqualTo("warning");
+        assertThat(l.path("code").asText()).isEqualTo("COMMIT_STOPS_AT_LIMIT");
+        assertThat(l.path("message").asText()).contains(limit, "N-ACTION");
+        assertThat(l.path("hint").asText()).contains("--idle-timeout", "--duration");
+      });
+      ContractAssertions.assertValid("scp", r.lastJsonLine());
+      assertThat(r.lastJsonLine().path("warnings").findValuesAsText("code")).contains("COMMIT_STOPS_AT_LIMIT");
+    }
+    var text = CliHarness.withTempHome().run("scp", "store", "--port", "0", "--bind", "127.0.0.1", "--duration",
+        "1", "--max-files", "5", "--dir", d.toString());
+    assertThat(text.stderr()).contains("警告：", "--max-files");
+    var noCommit = CliHarness.withTempHome().run("scp", "store", "--port", "0", "--bind", "127.0.0.1",
+        "--duration", "1", "--max-files", "5", "--no-commit", "--format", "jsonl", "--dir", d.toString());
+    assertThat(noCommit.stdout()).doesNotContain("COMMIT_STOPS_AT_LIMIT");
+    var idle = CliHarness.withTempHome().run("scp", "store", "--port", "0", "--bind", "127.0.0.1",
+        "--duration", "1", "--format", "jsonl", "--dir", d.toString());
+    assertThat(idle.stdout()).doesNotContain("COMMIT_STOPS_AT_LIMIT");
+  }
+
   @Test
   void invalidCommitOptionsAreInvalidArgument() {
     for (String[] bad : new String[][] {
