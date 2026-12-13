@@ -149,6 +149,30 @@ class QrIndexTest {
     assertThat(index.count(home)).isEqualTo(3);
   }
 
+  /** 文件头声明了远超文件大小的元素长度：按文件大小限制读取，计为失败，不按声明长度分配内存。 */
+  @Test
+  void corruptElementLengthIsBoundedByFileSize() throws Exception {
+    Path corrupt = root.resolve("corrupt.dcm");
+    var ds = new Attributes();
+    ds.setString(Tag.SOPClassUID, VR.UI, "1.2.840.10008.5.1.4.1.1.2");
+    ds.setString(Tag.SOPInstanceUID, VR.UI, TestDicom.newUid());
+    try (var out = new org.dcm4che3.io.DicomOutputStream(corrupt.toFile())) {
+      out.writeDataset(ds.createFileMetaInformation(org.dcm4che3.data.UID.ImplicitVRLittleEndian), ds);
+    }
+    // 隐式小端：(0010,0010) PatientName，长度 0x7FFFFFF0，后面只有几个字节
+    Files.write(corrupt, new byte[] {0x10, 0x00, 0x10, 0x00, (byte) 0xF0, (byte) 0xFF, (byte) 0xFF, 0x7F,
+        'A', 'B', 'C', 'D'}, java.nio.file.StandardOpenOption.APPEND);
+    var threads = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+
+    long before = threads.getCurrentThreadAllocatedBytes();
+    IndexProgress result = index.sync(root, p -> {}, () -> false);
+    long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+
+    assertThat(result.failed()).isOne();
+    assertThat(index.count(root)).isZero();
+    assertThat(allocated).as("同步时分配的字节数").isLessThan(16L << 20);
+  }
+
   @Test
   void headerExcludesPixelData() {
     Path file = TestDicom.ct().patient("WANG^WU", "P9").write(root.resolve("a.dcm"));

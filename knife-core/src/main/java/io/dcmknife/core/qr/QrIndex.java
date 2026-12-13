@@ -379,12 +379,15 @@ public final class QrIndex implements AutoCloseable {
   private record Row(String path, long size, long mtime, String patientId, String study,
       String series, String sop, String cuid, String ts, String modality, byte[] header) {}
 
-  /** 只读文件头（跳过像素等大数据）；缺少检索所需的 UID 时返回 null。 */
+  /**
+   * 只读文件头（跳过像素等大数据）；缺少检索所需的 UID 时返回 null。读取按文件大小限制：损坏的长度字段超出文件
+   * 剩余字节时立即失败，不按声明长度分配内存（默认会先分配 64 MB）。
+   */
   private static Row parse(String root, Path f, long size, long mtime) throws IOException {
     if (size == 0) {
       return null;
     }
-    try (var dis = new DicomInputStream(f.toFile())) {
+    try (var dis = DicomInputStream.createWithLimitFromFileLength(f.toFile())) {
       dis.setIncludeBulkData(DicomInputStream.IncludeBulkData.NO);
       Attributes fmi = dis.readFileMetaInformation();
       Attributes ds = dis.readDatasetUntilPixelData();
