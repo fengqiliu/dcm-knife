@@ -212,6 +212,14 @@ public final class ScpCommand implements Callable<Integer> {
     private CommandResult run(CommandContext ctx) {
       Settings settings = new SettingsStore(ctx.paths()).load();
       CommitOptions commit = commitOptions();
+      if (commit.enabled() && commit.replyTo() != null) {
+        // 节点名在启动时就核对，不等到回报时才发现不存在
+        NodeRef ref = NodeRef.parse(commit.replyTo());
+        if (!ref.isAdHoc() && new NodeStore(ctx.paths()).find(ref.name()).isEmpty()) {
+          throw new KnifeException(ErrorCode.NODE_NOT_FOUND, ref.name())
+              .withHint("--commit-reply-to 指定的节点不在节点表中：用 dcmknife node add 添加，或改用 AE@主机:端口");
+        }
+      }
       var opts = new StorageScpOptions(aet == null ? settings.localAet() : aet, bind,
           port == null ? settings.storeScpPort() : checkPort(port), dir == null ? ctx.paths().received() : dir,
           new HashSet<>(acceptCalling), new HashSet<>(acceptSopClasses), new HashSet<>(acceptTs),

@@ -117,6 +117,29 @@ class ScpCommitMppsCommandTest {
     assertThat(idle.stdout()).doesNotContain("COMMIT_STOPS_AT_LIMIT");
   }
 
+  /** --commit-reply-to 的节点名在启动时检查，不等到回报时才失败。 */
+  @Test
+  void commitReplyToUnknownNodeFailsAtStartup(@TempDir Path d) {
+    var h = CliHarness.withTempHome();
+    var r = h.run("scp", "store", "--port", "0", "--bind", "127.0.0.1", "--duration", "1",
+        "--commit-reply-to", "nosuch", "--format", "json", "--dir", d.toString());
+    assertThat(r.exitCode()).isEqualTo(2);
+    assertThat(r.stdoutJson().at("/error/code").asText()).isEqualTo("NODE_NOT_FOUND");
+    assertThat(r.stdoutJson().at("/error/message").asText()).contains("nosuch");
+    ContractAssertions.assertEnvelopeValid(r.stdoutJson());
+
+    assertThat(h.run("node", "add", "ct1", "CT01@127.0.0.1:104").exitCode()).isZero();
+    var ok = h.run("scp", "store", "--port", "0", "--bind", "127.0.0.1", "--duration", "1",
+        "--commit-reply-to", "ct1", "--format", "json", "--dir", d.toString());
+    assertThat(ok.exitCode()).isZero();
+    var adHoc = h.run("scp", "store", "--port", "0", "--bind", "127.0.0.1", "--duration", "1",
+        "--commit-reply-to", "CT01@127.0.0.1:104", "--format", "json", "--dir", d.toString());
+    assertThat(adHoc.exitCode()).isZero();
+    var badPort = h.run("scp", "store", "--commit-reply-to", "CT01@127.0.0.1:99999", "--format", "json");
+    assertThat(badPort.exitCode()).isEqualTo(2);
+    assertThat(badPort.stdoutJson().at("/error/code").asText()).isEqualTo("INVALID_ARGUMENT");
+  }
+
   @Test
   void invalidCommitOptionsAreInvalidArgument() {
     for (String[] bad : new String[][] {
