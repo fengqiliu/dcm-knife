@@ -110,6 +110,11 @@ public final class StorageScp extends ScpBase {
   }
 
   @Override
+  protected boolean hasClosingWork() {
+    return commit != null && commit.sending();
+  }
+
+  @Override
   protected void abandonPendingWork() {
     if (commit != null) {
       commit.abandonPending();

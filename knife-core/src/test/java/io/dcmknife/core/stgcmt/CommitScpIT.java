@@ -331,6 +331,39 @@ class CommitScpIT {
         assertThat(e.data()).containsEntry("ok", false);
         assertThat((String) e.data().get("diagnosis")).contains("服务停止前未能发出回报");
       });
+      // stop 返回时，被放弃的回报关联已按停止中止并保存诊断报告；之后不再在后台写任何报告
+      List<String> outbound = outboundDiagnoses();
+      assertThat(outbound).singleElement().asString().contains("按要求停止");
+      long before = diagnosisFiles();
+      blackhole.close();
+      Thread.sleep(1_000);
+      assertThat(diagnosisFiles()).as("stop 返回后不再写诊断报告").isEqualTo(before);
+    }
+  }
+
+  List<String> outboundDiagnoses() throws java.io.IOException {
+    Path dir = t.resolve("home").resolve("logs").resolve("diagnosis");
+    if (!java.nio.file.Files.isDirectory(dir)) {
+      return List.of();
+    }
+    try (var files = java.nio.file.Files.walk(dir)) {
+      return files.filter(java.nio.file.Files::isRegularFile).map(f -> {
+        try {
+          return java.nio.file.Files.readString(f);
+        } catch (java.io.IOException e) {
+          throw new java.io.UncheckedIOException(e);
+        }
+      }).filter(text -> text.contains("\"OUTBOUND\"")).toList();
+    }
+  }
+
+  long diagnosisFiles() throws java.io.IOException {
+    Path dir = t.resolve("home").resolve("logs").resolve("diagnosis");
+    if (!java.nio.file.Files.isDirectory(dir)) {
+      return 0;
+    }
+    try (var files = java.nio.file.Files.walk(dir)) {
+      return files.filter(java.nio.file.Files::isRegularFile).count();
     }
   }
 

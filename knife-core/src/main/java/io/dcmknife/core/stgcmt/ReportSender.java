@@ -3,6 +3,7 @@ package io.dcmknife.core.stgcmt;
 import io.dcmknife.core.config.Node;
 import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.DiagnosisStore;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.net.AssociationFailure;
 import io.dcmknife.core.net.Connected;
 import io.dcmknife.core.net.ScuConnector;
@@ -43,6 +44,12 @@ public final class ReportSender {
   }
 
   public SendResult send(Node target, String transactionUid, CommitOutcome outcome) throws InterruptedException {
+    return send(target, transactionUid, outcome, StopSignal.NEVER);
+  }
+
+  /** 与 {@link #send(Node, String, CommitOutcome)} 相同；{@code stop} 触发时不再等待关联建立。 */
+  public SendResult send(Node target, String transactionUid, CommitOutcome outcome, StopSignal stop)
+      throws InterruptedException {
     String dest = destination(target);
     var rq = new AAssociateRQ();
     rq.addPresentationContext(new PresentationContext(1, UID.StorageCommitmentPushModel,
@@ -51,7 +58,7 @@ public final class ReportSender {
     try (var connector = new ScuConnector(localAet, timeouts, false, store)) {
       Connected c;
       try {
-        c = connector.connect(target, rq);
+        c = connector.connect(target, rq, stop);
       } catch (AssociationFailure e) {
         onReport.accept(e.report());
         return new SendResult(false, dest, "新开关联回报到 " + dest + " 失败：" + text(e.error())

@@ -4,6 +4,7 @@ import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.DiagnosisStore;
 import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.event.KnifeEvent;
+import io.dcmknife.core.event.StopSignal;
 import java.io.IOException;
 import java.net.Socket;
 import java.time.Duration;
@@ -67,6 +68,10 @@ public final class CommitService extends AbstractDicomService {
   /** 测试用：确认原关联可用之后、在原关联上发送之前调用。 */
   private final Consumer<Association> beforeSameReport;
   private final AtomicInteger requests = new AtomicInteger();
+  /** 停止时到限：中止仍在建立中的回报关联。 */
+  private final StopSignal abandoned = new StopSignal();
+  /** 正在新开关联发送回报的数量；停止时等它们收尾（保存诊断报告）后再关线程池。 */
+  private final AtomicInteger sending = new AtomicInteger();
   private final AtomicInteger reportsFailed = new AtomicInteger();
   private final Set<Job> pending = ConcurrentHashMap.newKeySet();
 
@@ -116,6 +121,12 @@ public final class CommitService extends AbstractDicomService {
     for (Job job : List.copyOf(pending)) {
       job.finish(false, modeName(job.as), null, "服务停止前未能发出回报", job.outcome);
     }
+    abandoned.stop();
+  }
+
+  /** 是否还有回报关联在收尾（被放弃后保存诊断报告）。 */
+  public boolean sending() {
+    return sending.get() > 0;
   }
 
   public int requests() {
@@ -276,7 +287,13 @@ public final class CommitService extends AbstractDicomService {
           outbound.accept(r);
         }
       });
-      ReportSender.SendResult r = sender.send(target.node(), tx, outcome);
+      ReportSender.SendResult r;
+      sending.incrementAndGet();
+      try {
+        r = sender.send(target.node(), tx, outcome, abandoned);
+      } finally {
+        sending.decrementAndGet();
+      }
       finish(r.ok(), "new", r.destination(), r.diagnosis(), outcome);
     }
 

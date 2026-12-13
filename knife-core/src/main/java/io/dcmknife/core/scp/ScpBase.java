@@ -136,7 +136,7 @@ public abstract class ScpBase implements Startable {
       abandonPendingWork();
     }
     long deadline = System.nanoTime() + STOP_GRACE_MS * 1_000_000L;
-    while (pendingReports.get() > 0 && System.nanoTime() < deadline && pause()) {
+    while ((pendingReports.get() > 0 || hasClosingWork()) && System.nanoTime() < deadline && pause()) {
       // 等待关联收尾
     }
     stopExecutors();
@@ -159,6 +159,11 @@ public abstract class ScpBase implements Startable {
 
   /** 是否还有已接受、尚未做完的后台工作。 */
   protected boolean hasPendingWork() {
+    return false;
+  }
+
+  /** 被放弃的后台工作是否还在收尾（如中止关联后保存诊断报告）；停止时与关联收尾一起等待。 */
+  protected boolean hasClosingWork() {
     return false;
   }
 
