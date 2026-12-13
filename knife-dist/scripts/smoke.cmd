@@ -2,6 +2,10 @@
 rem Smoke test for a win-x64 package: unzip into a path with Chinese characters and spaces,
 rem run "version", start "scp store" on a free port and "echo" it, then index with "scp qr --reindex-only"
 rem and check that SQLite loaded its native library from lib\native instead of extracting it to a temp directory.
+rem Java cannot start from a path the system ANSI code page cannot represent: where that code page has no
+rem Chinese (English Windows) the package is unzipped into "smoke test" instead. Finally the package is moved
+rem into a folder named with an emoji, which no ANSI code page represents, and the launcher must refuse it
+rem with its explanation (skipped when the system code page is UTF-8).
 rem
 rem Usage:  smoke.cmd <dcmknife-<ver>-win-x64.zip>
 rem Prints "SMOKE OK" and exits 0 on success.
@@ -30,7 +34,7 @@ set "PORT="
 mkdir "%ROOT%" || goto :fail_mkdir
 
 rem 1. unzip into "<ROOT>\<Chinese> <Chinese>" (a Chinese name with a space in the middle)
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$n = -join ([char[]](0x5192,0x70DF,0x20,0x6D4B,0x8BD5)); $d = Join-Path $env:ROOT $n; New-Item -ItemType Directory -Path $d | Out-Null; Expand-Archive -LiteralPath $env:ZIP -DestinationPath $d -Force"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$n = -join ([char[]](0x5192,0x70DF,0x20,0x6D4B,0x8BD5)); $acp = [int](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage').ACP; if ($acp -ne 65001) { $e = [Text.Encoding]::GetEncoding($acp); if ($e.GetString($e.GetBytes($n)) -ne $n) { $n = 'smoke test'; Write-Host ('smoke: code page ' + $acp + ' has no Chinese, unzipping into ' + $n) } }; $d = Join-Path $env:ROOT $n; New-Item -ItemType Directory -Path $d | Out-Null; Expand-Archive -LiteralPath $env:ZIP -DestinationPath $d -Force"
 if errorlevel 1 goto :fail_unzip
 for /d %%d in ("%ROOT%\*") do set "WORK=%%~fd"
 if not defined WORK goto :fail_unzip
@@ -89,6 +93,24 @@ findstr /r /c:"ok.:true" "%WORK%\qr.out" >nul || goto :fail_qr
 if not exist "%DK%\data\index.db" goto :fail_qr
 if exist "%ROOT%\tmp\sqlite-*" goto :fail_sqlite_tmp
 
+rem 7. a folder name outside the ANSI code page: the launcher explains instead of failing inside java.exe
+set "ACP="
+for /f "tokens=3" %%a in ('reg query "HKLM\SYSTEM\CurrentControlSet\Control\Nls\CodePage" /v ACP 2^>nul') do set "ACP=%%a"
+if "%ACP%"=="65001" goto :path_done
+ping -n 3 127.0.0.1 >nul
+powershell -NoProfile -Command "$d = New-Item -ItemType Directory -Path (Join-Path $env:ROOT ([char]::ConvertFromUtf32(0x1F600))); Move-Item -LiteralPath $env:DK -Destination $d.FullName"
+if errorlevel 1 goto :fail_path
+set "BAD="
+for /d %%d in ("%ROOT%\*") do if not "%%~fd"=="%WORK%" if not "%%~nxd"=="tmp" set "BAD=%%~fd"
+if not defined BAD goto :fail_path
+set "DK="
+for /d %%d in ("%BAD%\dcmknife-*") do set "DK=%%~fd"
+if not defined DK goto :fail_path
+call "%DK%\dcmknife.cmd" version --format json > "%WORK%\path.out" 2> "%WORK%\path.err"
+if not errorlevel 2 goto :fail_path
+findstr /c:"cannot start from this folder" "%WORK%\path.err" >nul || goto :fail_path
+:path_done
+
 rem let the JVM release its files, then clean up
 ping -n 3 127.0.0.1 >nul
 rmdir /s /q "%ROOT%" >nul 2>&1
@@ -128,6 +150,11 @@ exit /b 1
 echo SMOKE FAIL: scp qr --reindex-only did not succeed (see %WORK%\qr.out and qr.err) 1>&2
 if exist "%WORK%\qr.out" type "%WORK%\qr.out" 1>&2
 if exist "%WORK%\qr.err" type "%WORK%\qr.err" 1>&2
+exit /b 1
+:fail_path
+echo SMOKE FAIL: the launcher did not explain a folder name outside code page %ACP% 1>&2
+if exist "%WORK%\path.out" type "%WORK%\path.out" 1>&2
+if exist "%WORK%\path.err" type "%WORK%\path.err" 1>&2
 exit /b 1
 :fail_sqlite_tmp
 echo SMOKE FAIL: sqlite native library was extracted to the temp directory instead of lib\native 1>&2
