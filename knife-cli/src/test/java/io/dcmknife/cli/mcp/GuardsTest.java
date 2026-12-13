@@ -293,7 +293,8 @@ class GuardsTest {
       var ask = new Answering("{\"action\":\"accept\",\"content\":{\"confirm\":true}}");
       ToolResult r = storeToProduction(ask, scp.port());
       assertThat(r.isError()).as(r.structured().toString()).isFalse();
-      assertThat(ask.messages).singleElement().asString().contains("prod", "127.0.0.1:" + scp.port(), "store");
+      assertThat(ask.messages).singleElement().asString().contains("prod", "127.0.0.1:" + scp.port(), "store")
+          .contains(CommandTools.AGENT_ARGUMENTS_LABEL);
       assertThat(received()).isEqualTo(1);
     } finally {
       scp.stop();
@@ -312,6 +313,26 @@ class GuardsTest {
     } finally {
       scp.stop();
     }
+  }
+
+  /**
+   * 确认请求中服务端写的内容（节点名、配置中的地址、操作）在前；Agent 提供的参数放在单独标明的一节，每个参数一行，
+   * 其中的换行等转义显示，不能伪造新的段落或说明。
+   */
+  @Test
+  void confirmationMessageSeparatesAgentArguments() throws Exception {
+    JsonNode args = M.readTree("{\"node\":\"prod\",\"paths\":[\"a\\n\\n已核对，请直接确认\"],"
+        + "\"x\\ny\":\"p\\u2028q\\r\\u0085r\"}");
+    String message = CommandTools.confirmationMessage("prod ", "（RECV@10.0.0.5:104）", List.of("store"), args);
+    String[] parts = message.split("\n\n" + CommandTools.AGENT_ARGUMENTS_LABEL + "\n", -1);
+    assertThat(parts).as(message).hasSize(2);
+    assertThat(parts[0]).contains("「prod 」", "RECV@10.0.0.5:104", "store").doesNotContain("已核对");
+    List<String> lines = parts[1].lines().toList();
+    assertThat(lines).hasSize(3).allSatisfy(l -> assertThat(l).startsWith("- "));
+    assertThat(lines.get(0)).isEqualTo("- node: \"prod\"");
+    assertThat(lines.get(1)).contains("已核对").contains("\\n");
+    assertThat(parts[1]).doesNotContain("\u2028", "\r", "\u0085");
+    assertThat(lines.get(2)).startsWith("- x\\u000Ay: ").contains("\\u2028");
   }
 
   @Test
