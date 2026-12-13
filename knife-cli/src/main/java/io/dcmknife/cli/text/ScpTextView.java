@@ -126,6 +126,11 @@ public final class ScpTextView {
         if (o instanceof Map<?, ?> f) {
           sb.append("\n  ").append("error".equals(f.get("level")) ? "错误 " : "提醒 ").append(f.get("code"))
               .append("：").append(f.get("messageZh"));
+          for (String key : List.of("patientId", "patientName", "studyInstanceUid")) {
+            if (f.get(key) instanceof Map<?, ?> v) {
+              sb.append("（MPPS：").append(v.get("mpps")).append("，工作列表：").append(v.get("worklist")).append("）");
+            }
+          }
         }
       }
     }

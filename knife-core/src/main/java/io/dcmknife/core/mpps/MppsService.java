@@ -134,13 +134,25 @@ public final class MppsService extends AbstractDicomService {
     } else {
       m.put("messageZh", r.messageZh());
     }
-    m.put("findings", findings.stream().map(f -> {
-      Map<String, Object> fm = new LinkedHashMap<>();
-      fm.put("level", f.level());
-      fm.put("code", f.code());
-      fm.put("messageZh", f.messageZh());
-      return fm;
-    }).toList());
+    m.put("findings", findings.stream().map(MppsService::findingData).toList());
     return m;
+  }
+
+  /**
+   * 事件中的一条检查结果。与工作列表不一致时，两边的值以字段名为键嵌套给出，如
+   * {@code "patientId": {"mpps": .., "worklist": ..}}：键名与患者信息字段同名，MCP 返回时按字段名遮蔽。
+   */
+  public static Map<String, Object> findingData(MppsFinding f) {
+    Map<String, Object> fm = new LinkedHashMap<>();
+    fm.put("level", f.level());
+    fm.put("code", f.code());
+    fm.put("messageZh", f.messageZh());
+    if (f.field() != null) {
+      Map<String, Object> values = new LinkedHashMap<>();
+      values.put("mpps", f.mppsValue());
+      values.put("worklist", f.worklistValue());
+      fm.put(f.field(), values);
+    }
+    return fm;
   }
 }

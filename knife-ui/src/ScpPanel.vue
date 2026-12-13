@@ -232,6 +232,9 @@ onBeforeUnmount(() => {
           <p v-if="row.rejected" class="bad">{{ row.rejected }}</p>
           <p v-for="(f, i) in row.findings" :key="i" :class="f.level === 'error' ? 'bad' : ''">
             {{ f.level === 'error' ? '错误' : '提醒' }} {{ f.code }}：{{ f.messageZh }}
+            <template v-for="k in ['patientId', 'patientName', 'studyInstanceUid']" :key="k">
+              <span v-if="f[k]">（MPPS：{{ f[k].mpps }}，工作列表：{{ f[k].worklist }}）</span>
+            </template>
           </p>
         </details>
       </details>

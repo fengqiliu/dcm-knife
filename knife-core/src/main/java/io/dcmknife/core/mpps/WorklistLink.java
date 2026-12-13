@@ -63,10 +63,11 @@ public final class WorklistLink {
           findings.add(MppsFinding.warn("MULTIPLE_MATCHES", "工作列表中有 " + hits.size() + " 条按 " + label(by)
               + " 命中，取第一条对照；请检查工作列表中是否有重复的预约"));
         }
-        compare(findings, "PATIENT_ID_MISMATCH", "患者 ID", patientId, entry.getString(Tag.PatientID));
-        compare(findings, "PATIENT_NAME_MISMATCH", "患者姓名", normalizeName(patientName),
+        compare(findings, "PATIENT_ID_MISMATCH", "患者 ID", "patientId", patientId, entry.getString(Tag.PatientID));
+        compare(findings, "PATIENT_NAME_MISMATCH", "患者姓名", "patientName", normalizeName(patientName),
             normalizeName(entry.getString(Tag.PatientName)));
-        compare(findings, "STUDY_UID_MISMATCH", "Study Instance UID", study, entry.getString(Tag.StudyInstanceUID));
+        compare(findings, "STUDY_UID_MISMATCH", "Study Instance UID", "studyInstanceUid", study,
+            entry.getString(Tag.StudyInstanceUID));
         return new Match(true, by, blank(acc) ? firstAccession : acc, patientId, patientName, findings);
       }
     }
@@ -85,12 +86,14 @@ public final class WorklistLink {
     return sps != null && sps.stream().anyMatch(it -> spsId.equals(it.getString(Tag.ScheduledProcedureStepID)));
   }
 
-  private static void compare(List<MppsFinding> out, String code, String what, String mpps, String worklist) {
+  /** 不一致时记一条错误：说明中不写具体值（可能是患者信息），两边的值放在 {@code field} 等结构化字段中。 */
+  private static void compare(List<MppsFinding> out, String code, String what, String field, String mpps,
+      String worklist) {
     if (blank(mpps) || blank(worklist) || Objects.equals(mpps, worklist)) {
       return;
     }
-    out.add(MppsFinding.error(code, "MPPS 中" + what + "：" + mpps + "，工作列表中为 " + worklist
-        + "；设备可能手工改过患者信息或选错了预约"));
+    out.add(new MppsFinding("error", code, "MPPS 中的" + what + "与工作列表不一致；设备可能手工改过患者信息或选错了预约",
+        field, mpps, worklist));
   }
 
   /** 姓名比较时忽略首尾空格和末尾多余的 ^。 */

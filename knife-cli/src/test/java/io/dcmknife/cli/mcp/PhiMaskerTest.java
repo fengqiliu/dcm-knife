@@ -7,6 +7,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.dcmknife.cli.CliHarness;
 import io.dcmknife.cli.ContractAssertions;
+import io.dcmknife.cli.output.Json;
+import io.dcmknife.core.mpps.MppsService;
+import io.dcmknife.core.mpps.WorklistLink;
 import io.dcmknife.testing.TestDicom;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -140,6 +143,40 @@ class PhiMaskerTest {
     ObjectNode commit = (ObjectNode) M.readTree("{\"event\":\"commit_report\",\"transactionUid\":\"1.2\","
         + "\"failures\":[{\"sopInstanceUid\":\"1.2.3\",\"reason\":\"0x0112\"}],\"ok\":true}");
     assertThat(PhiMasker.mask(commit)).as("承诺事件不含身份信息").isFalse();
+  }
+
+  /** 患者 ID、姓名不一致的 MPPS：遮蔽后整条事件（含 findings）不再出现任何一方的值。 */
+  @Test
+  void mppsMismatchFindingsLeakNoPhi() throws Exception {
+    Attributes mppsDs = new Attributes();
+    mppsDs.setString(Tag.SpecificCharacterSet, VR.CS, "ISO_IR 192");
+    mppsDs.setString(Tag.PatientID, VR.LO, "P9999");
+    mppsDs.setString(Tag.PatientName, VR.PN, "李^四");
+    Attributes step = new Attributes();
+    step.setString(Tag.AccessionNumber, VR.SH, "ACC1");
+    step.setString(Tag.StudyInstanceUID, VR.UI, "1.2.3.4");
+    mppsDs.newSequence(Tag.ScheduledStepAttributesSequence, 1).add(step);
+    Attributes entry = new Attributes();
+    entry.setString(Tag.SpecificCharacterSet, VR.CS, "ISO_IR 192");
+    entry.setString(Tag.AccessionNumber, VR.SH, "ACC1");
+    entry.setString(Tag.PatientID, VR.LO, "P0001");
+    entry.setString(Tag.PatientName, VR.PN, "张^三");
+    entry.setString(Tag.StudyInstanceUID, VR.UI, "1.2.3.4");
+    var match = WorklistLink.match(mppsDs, List.of(entry));
+    assertThat(match.findings()).hasSize(2);
+
+    ObjectNode event = (ObjectNode) M.readTree("{\"event\":\"mpps_received\",\"ts\":\"2026-12-13T00:00:00Z\","
+        + "\"op\":\"create\",\"sopInstanceUid\":\"1.2.3\",\"status\":\"IN PROGRESS\",\"callingAet\":\"CT01\","
+        + "\"responseStatus\":\"0x0000\"}");
+    event.set("findings", Json.MAPPER.valueToTree(match.findings().stream().map(MppsService::findingData)
+        .toList()));
+    ContractAssertions.assertEventValid("scp", event);
+    assertThat(event.toString()).contains("P9999", "P0001");
+
+    assertThat(PhiMasker.mask(event)).isTrue();
+    assertThat(event.toString()).doesNotContain("P9999", "P0001", "李", "张");
+    assertThat(event.at("/findings/0/code").asText()).isEqualTo("PATIENT_ID_MISMATCH");
+    ContractAssertions.assertEventValid("scp", event);
   }
 
   @Test

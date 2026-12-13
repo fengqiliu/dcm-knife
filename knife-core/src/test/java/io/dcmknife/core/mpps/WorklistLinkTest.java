@@ -60,6 +60,30 @@ class WorklistLinkTest {
     });
   }
 
+  /** 自由文本不带患者信息（MCP 遮蔽只按字段名处理），两边的值放在结构化字段中。 */
+  @Test
+  void mismatchMessagesCarryNoValues() {
+    var m = WorklistLink.match(MppsFixtures.create("ACC0001", "P9999", "李四", "5.5.5"),
+        List.of(entry("ACC0001", "P0001", "张三", "1.2.3.4", "SPS0001")));
+
+    assertThat(m.findings()).hasSize(3).allSatisfy(f ->
+        assertThat(f.messageZh()).doesNotContain("P9999", "P0001", "李四", "张三", "5.5.5", "1.2.3.4"));
+    assertThat(m.findings()).filteredOn(f -> f.code().equals("PATIENT_ID_MISMATCH")).singleElement()
+        .satisfies(f -> {
+          assertThat(f.field()).isEqualTo("patientId");
+          assertThat(f.mppsValue()).isEqualTo("P9999");
+          assertThat(f.worklistValue()).isEqualTo("P0001");
+        });
+    assertThat(m.findings()).filteredOn(f -> f.code().equals("PATIENT_NAME_MISMATCH")).singleElement()
+        .satisfies(f -> {
+          assertThat(f.field()).isEqualTo("patientName");
+          assertThat(f.mppsValue()).isEqualTo("李四");
+          assertThat(f.worklistValue()).isEqualTo("张三");
+        });
+    assertThat(m.findings()).filteredOn(f -> f.code().equals("STUDY_UID_MISMATCH")).singleElement()
+        .satisfies(f -> assertThat(f.field()).isEqualTo("studyInstanceUid"));
+  }
+
   @Test
   void nameAndStudyMismatchAreErrors() {
     var m = WorklistLink.match(MppsFixtures.create("ACC0001", "P0001", "李四", "5.5.5"),

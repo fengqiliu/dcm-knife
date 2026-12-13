@@ -567,7 +567,59 @@
               },
               "messageZh": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "中文说明，不含患者信息等具体值"
+              },
+              "patientId": {
+                "type": "object",
+                "description": "患者 ID 与工作列表不一致时两边的值（字段名与患者信息字段同名，MCP 返回时遮蔽）",
+                "required": [
+                  "mpps",
+                  "worklist"
+                ],
+                "properties": {
+                  "mpps": {
+                    "type": "string"
+                  },
+                  "worklist": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "patientName": {
+                "type": "object",
+                "description": "患者姓名 与工作列表不一致时两边的值（字段名与患者信息字段同名，MCP 返回时遮蔽）",
+                "required": [
+                  "mpps",
+                  "worklist"
+                ],
+                "properties": {
+                  "mpps": {
+                    "type": "string"
+                  },
+                  "worklist": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "studyInstanceUid": {
+                "type": "object",
+                "description": "Study Instance UID 与工作列表不一致时两边的值（字段名与患者信息字段同名，MCP 返回时遮蔽）",
+                "required": [
+                  "mpps",
+                  "worklist"
+                ],
+                "properties": {
+                  "mpps": {
+                    "type": "string"
+                  },
+                  "worklist": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
