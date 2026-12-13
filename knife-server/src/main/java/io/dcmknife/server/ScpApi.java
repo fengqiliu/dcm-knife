@@ -5,6 +5,7 @@ import io.dcmknife.core.config.Node;
 import io.dcmknife.core.config.NodeStore;
 import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.DiagnosisStore;
+import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.event.KnifeEvent;
 import io.dcmknife.core.mwl.MwlScp;
 import io.dcmknife.core.mwl.MwlScpOptions;
@@ -41,10 +42,18 @@ final class ScpApi implements AutoCloseable {
   private final AppPaths paths;
   private final DiagnosisStore reports;
   private final NodeStore nodes;
-  private final Listener storage;
-  private final Listener mwl;
-  private final Listener qr;
+  final Listener storage;
+  final Listener mwl;
+  final Listener qr;
   private QrIndex index;
+  /** 创建 QR 服务；测试中替换以模拟启动失败。 */
+  QrFactory qrFactory = QrScp::new;
+
+  @FunctionalInterface
+  interface QrFactory {
+    ScpBase create(QrScpOptions opts, QrIndex index, MoveDestinations destinations, EventSink events,
+        DiagnosisStore reports);
+  }
 
   private final FileScope scope;
 
@@ -93,12 +102,23 @@ final class ScpApi implements AutoCloseable {
     return index;
   }
 
+  /** 逐个关闭监听器：某个失败不影响其余的关闭；抛出第一个异常，其余附在 suppressed 中。 */
   @Override
   public void close() {
+    Throwable failure = null;
     try {
-      storage.close();
-      mwl.close();
-      qr.close();
+      for (Listener listener : List.of(storage, mwl, qr)) {
+        try {
+          listener.close();
+        } catch (RuntimeException | Error e) {
+          LOG.warn("关闭 {} 监听器失败：{}", listener.kind, e.getMessage());
+          if (failure == null) {
+            failure = e;
+          } else {
+            failure.addSuppressed(e);
+          }
+        }
+      }
     } finally {
       synchronized (this) {
         if (index != null) {
@@ -106,12 +126,18 @@ final class ScpApi implements AutoCloseable {
         }
       }
     }
+    if (failure instanceof RuntimeException e) {
+      throw e;
+    }
+    if (failure instanceof Error e) {
+      throw e;
+    }
   }
 
-  private record Options(String aet, Integer port, String path) {}
-  private record Snapshot(boolean running, Path path, ScpSummary summary, List<Entry> events,
+  record Options(String aet, Integer port, String path) {}
+  record Snapshot(boolean running, Path path, ScpSummary summary, List<Entry> events,
       Map<String, Object> index, String error) {}
-  private record Entry(Instant time, String event, String detail) {}
+  record Entry(Instant time, String event, String detail) {}
 
   // 回调不得等待启停锁，stop() 会等关联报告生成。
   private static final class Log {
@@ -162,7 +188,7 @@ final class ScpApi implements AutoCloseable {
     }
   }
 
-  private final class Listener {
+  final class Listener {
     private final String kind;
     private Path path;
     private ScpBase active;
@@ -207,19 +233,20 @@ final class ScpApi implements AutoCloseable {
             throw new KnifeException(ErrorCode.FILE_NOT_FOUND, "影像目录 " + target)
                 .withHint("请选择已存在的目录，默认是 Storage 的接收目录");
           }
-          service = new QrScp(new QrScpOptions(request.aet(), HOST, request.port(), target, Set.of()), index(),
-              new MoveDestinations(nodes), next::accept, reports);
+          service = qrFactory.create(new QrScpOptions(request.aet(), HOST, request.port(), target, Set.of()),
+              index(), new MoveDestinations(nodes), next::accept, reports);
         }
       }
       path = target;
       log = next;
-      if (service instanceof QrScp) {
-        // 索引可能需要几分钟：后台同步后再监听，期间界面轮询快照中的 index
+      if (kind.equals("qr")) {
+        // 索引可能需要几分钟：后台同步后再监听，期间界面轮询快照中的 index。
+        // Error（内存不足、sqlite 本地库链接失败等）也要接住，否则线程静默结束、界面一直显示运行中
         active = service;
         worker = background("dcmknife-qr-start", () -> {
           try {
             service.start();
-          } catch (RuntimeException e) {
+          } catch (Throwable e) {
             failed(service, next, e);
           }
         });
@@ -245,8 +272,9 @@ final class ScpApi implements AutoCloseable {
       worker = background("dcmknife-qr-reindex", () -> {
         try {
           idx.sync(target, p -> next.accept(KnifeEvent.of("index_progress", QrScp.progress(p))), this::isClosed);
-        } catch (RuntimeException e) {
-          next.fail(e.getMessage());
+        } catch (Throwable e) {
+          LOG.warn("重新索引失败：{}", describe(e), e);
+          next.fail(describe(e));
         }
       });
       return snapshot();
@@ -260,9 +288,9 @@ final class ScpApi implements AutoCloseable {
       return worker != null && worker.isAlive();
     }
 
-    private synchronized void failed(ScpBase service, Log target, RuntimeException e) {
-      LOG.warn("QR 服务启动失败：{}", e.getMessage());
-      target.fail(e instanceof KnifeException k ? k.toError().message() : e.getMessage());
+    private synchronized void failed(ScpBase service, Log target, Throwable e) {
+      LOG.warn("QR 服务启动失败：{}", describe(e), e instanceof RuntimeException ? null : e);
+      target.fail(describe(e));
       if (active == service) {
         active = null;
       }
@@ -287,6 +315,14 @@ final class ScpApi implements AutoCloseable {
       closed = true;
       stop();
     }
+  }
+
+  /** 界面显示的错误信息；Error 和没有信息的异常带上类型名。 */
+  private static String describe(Throwable e) {
+    if (e instanceof KnifeException k) {
+      return k.toError().message();
+    }
+    return e instanceof RuntimeException && e.getMessage() != null ? e.getMessage() : String.valueOf(e);
   }
 
   private QrIndex indexOrNull() {

@@ -16,7 +16,8 @@ import org.dcm4che3.net.service.DicomServiceException;
 
 /**
  * 在 {@link QrIndex} 上做分层查询和获取定位。上级唯一键（无通配符时）用 SQL 预筛，其余键按 DICOM 规则在内存中匹配
- * （人名不区分大小写）。每个结果取该层级中的一个代表实例的属性，计数和 ModalitiesInStudy 由 SQL 统计。
+ * （人名不区分大小写）。每个结果取该层级中的一个代表实例的属性，计数和 ModalitiesInStudy 由 SQL 统计
+ * （实例按 SOP Instance UID 去重，同一实例的多份拷贝只算一次）。
  */
 public final class QrQuery {
   private static final int[][] UID_COLUMNS = {
@@ -49,7 +50,7 @@ public final class QrQuery {
     String where = where(level, keys, params);
     String sql = """
         SELECT g.n_inst, g.n_series, g.n_study, g.mods, i.header FROM (
-          SELECT min(rowid) rid, COUNT(*) n_inst, COUNT(DISTINCT series_iuid) n_series,
+          SELECT min(rowid) rid, COUNT(DISTINCT sop_iuid) n_inst, COUNT(DISTINCT series_iuid) n_series,
             COUNT(DISTINCT study_iuid) n_study, group_concat(DISTINCT modality) mods
           FROM instance WHERE %s GROUP BY %s) g JOIN instance i ON i.rowid = g.rid ORDER BY g.rid"""
         .formatted(where, level.column);

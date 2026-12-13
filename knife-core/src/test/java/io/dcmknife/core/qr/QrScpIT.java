@@ -220,6 +220,39 @@ class QrScpIT {
     }
   }
 
+  /** 没有匹配的实例时不连接移动目标，直接以 0 个子操作成功结束。 */
+  @Test
+  void moveMatchingNothingDoesNotContactDestination() throws Exception {
+    var accepted = new java.util.concurrent.atomic.AtomicInteger();
+    try (var listener = new java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())) {
+      Thread.ofVirtual().start(() -> {
+        while (true) {
+          try (var s = listener.accept()) {
+            accepted.incrementAndGet();
+          } catch (IOException e) {
+            return;
+          }
+        }
+      });
+      new NodeStore(paths).add(new Node("dest", "DEST", "127.0.0.1", listener.getLocalPort(), false, null, null),
+          false);
+      start();
+      try (var c = connector()) {
+        var r = new RetrieveService().move(c, new RetrieveRequest(qrNode(), Level.STUDY,
+            Map.of(TagPath.parse("StudyInstanceUID"), "9.9.9"), "DEST", null, null, List.of()));
+        assertThat(r.finalStatus().hex()).isEqualTo("0x0000");
+        assertThat(r.completed()).isZero();
+        assertThat(r.failed()).isZero();
+      }
+    }
+    assertThat(accepted).hasValue(0);
+    assertThat(events).anySatisfy(e -> {
+      assertThat(e.event()).isEqualTo("qr_retrieve");
+      assertThat(e.data()).containsEntry("op", "C-MOVE").containsEntry("instances", 0)
+          .containsEntry("completed", 0).containsEntry("failed", 0);
+    });
+  }
+
   @Test
   void moveUnknownDestinationReturnsA801() {
     start();
@@ -261,6 +294,27 @@ class QrScpIT {
       assertThat(r.completed()).isEqualTo(3);
       assertThat(r.failed()).isEqualTo(1);
       assertThat(r.failedSopInstanceUids()).containsExactly(SERIES + ".9");
+    }
+  }
+
+  /** 索引后文件被改写成另一种传输语法：按发送时文件实际的传输语法选择表示上下文，而不是索引中记录的。 */
+  @Test
+  void getUsesTransferSyntaxOfTheFileAtSendTime() throws Exception {
+    var jpegThenNative = TestDicom.ct().patient("ZHANG^SAN", "P1").study(STUDY).series(SERIES).sop(SERIES + ".4");
+    TestDicom.writeEncapsulated(dir.resolve("4.dcm"), jpegThenNative.attributes(),
+        org.dcm4che3.data.UID.JPEGBaseline8Bit, new byte[] {1, 2, 3, 4});
+    start();
+    // 索引中 4 是 JPEG、2 是显式小端；之后 4 改写为显式小端，2 改写为 JPEG（对方只接受了显式小端）
+    jpegThenNative.write(dir.resolve("4.dcm"));
+    TestDicom.writeEncapsulated(dir.resolve("2.dcm"), TestDicom.read(dir.resolve("2.dcm")),
+        org.dcm4che3.data.UID.JPEGBaseline8Bit, new byte[] {1, 2, 3, 4});
+
+    Path out = home.resolve("out");
+    try (var c = connector()) {
+      var r = new RetrieveService().get(c, study(qrNode(), null, out), e -> { });
+      assertThat(r.completed()).isEqualTo(3);
+      assertThat(r.failed()).isEqualTo(1);
+      assertThat(r.failedSopInstanceUids()).containsExactly(SERIES + ".2");
     }
   }
 

@@ -178,6 +178,10 @@ public final class QrScp extends ScpBase {
       String dest = rq.getString(Tag.MoveDestination);
       Node target = destinations.resolve(dest);
       List<InstanceLocator> insts = locators(locate(QrModel.ofMove(rq.getString(Tag.AffectedSOPClassUID)), keys));
+      if (insts.isEmpty()) {
+        // 没有可发送的实例：不建立子关联，直接以 0 个子操作成功结束
+        return new Task(Dimse.C_MOVE_RQ, as, pc, rq, insts, null, dest);
+      }
       var request = new AAssociateRQ();
       request.setCallingAET(ae.getAETitle());
       request.setCalledAET(target.aet());
@@ -233,17 +237,31 @@ public final class QrScp extends ScpBase {
       setSendPendingRSP(true);
     }
 
+    /** C-MOVE 没有匹配时不建立子关联，{@code storeas} 为 null。 */
+    @Override
+    protected void releaseStoreAssociation(Association storeas) {
+      if (storeas != null) {
+        super.releaseStoreAssociation(storeas);
+      }
+    }
+
     /**
-     * 只用对方为该 SOP 类接受的、与文件相同的传输语法。在这里抛出只让当前子操作失败；默认实现不检查，
-     * 之后在 C-STORE 时才失败，dcm4che 会把当前及其后的全部实例都记为失败。
+     * 只用对方为该 SOP 类接受的、与文件相同的传输语法。传输语法取自发送时的文件，不用索引中的记录：文件可能在索引后
+     * 被改写。在这里抛出只让当前子操作失败；默认实现不检查，之后在 C-STORE 时才失败，dcm4che 会把当前及其后的
+     * 全部实例都记为失败。
      */
     @Override
     protected String selectTransferSyntaxFor(Association storeas, InstanceLocator inst) throws Exception {
-      if (storeas.getTransferSyntaxesFor(inst.cuid).contains(inst.tsuid)) {
-        return inst.tsuid;
+      String tsuid;
+      try (var in = new DicomInputStream(inst.getFile())) {
+        in.readFileMetaInformation();
+        tsuid = in.getTransferSyntax();
+      }
+      if (storeas.getTransferSyntaxesFor(inst.cuid).contains(tsuid)) {
+        return tsuid;
       }
       throw new org.dcm4che3.net.NoPresentationContextException(
-          "对方未接受 SOP 类 " + inst.cuid + " 的传输语法 " + inst.tsuid);
+          "对方未接受 SOP 类 " + inst.cuid + " 的传输语法 " + tsuid);
     }
 
     /**
@@ -256,6 +274,9 @@ public final class QrScp extends ScpBase {
       try (var in = new DicomInputStream(inst.getFile())) {
         in.setIncludeBulkData(DicomInputStream.IncludeBulkData.URI);
         attrs = in.readDataset();
+        if (!tsuid.equals(in.getTransferSyntax())) {
+          throw new java.io.IOException("文件 " + inst.getFile() + " 的传输语法在发送前变为 " + in.getTransferSyntax());
+        }
       }
       return new DataWriterAdapter(attrs);
     }

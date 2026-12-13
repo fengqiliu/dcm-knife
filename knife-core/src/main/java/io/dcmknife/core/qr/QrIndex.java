@@ -163,41 +163,29 @@ public final class QrIndex implements AutoCloseable {
       throw new KnifeException(ErrorCode.IO_ERROR, "无法遍历目录 " + rootKey + "：" + e.getMessage(), e);
     }
     if (walk.stopped || cancelled.getAsBoolean()) {
-      write(walk.pending);
+      walk.flush();
       return walk.progress(false);
     }
-    List<Row> pending = walk.pending;
     Set<String> seen = walk.seen;
     long scanned = walk.scanned;
     long indexed = walk.indexed;
     long unchanged = walk.unchanged;
     long failed = walk.failed;
-    write(pending);
+    walk.flush();
     List<String> gone = known.keySet().stream().filter(k -> !seen.contains(k)).toList();
-    withLock(c -> {
-      try (var st = c.prepareStatement("DELETE FROM instance WHERE path = ?")) {
-        c.setAutoCommit(false);
-        for (String k : gone) {
-          st.setString(1, k);
-          st.addBatch();
-        }
-        st.executeBatch();
-        c.commit();
-      } finally {
-        c.setAutoCommit(true);
-      }
-      return null;
-    });
+    delete(gone);
     return new IndexProgress(scanned, indexed, unchanged, gone.size(), failed, ms(start), true);
   }
 
-  /** 写入或替换单个文件的记录（Storage SCP 收图后调用）；失败只记日志。 */
+  /** 写入或替换单个文件的记录（Storage SCP 收图后调用）；文件已无法解析时删除旧记录。失败只记日志。 */
   public void put(Path root, Path file) {
     try {
       Path real = file.toRealPath();
       Row row = parse(rootKey(root, true), real, Files.size(real), Files.getLastModifiedTime(real).toMillis());
       if (row != null) {
         write(List.of(row));
+      } else {
+        delete(List.of(real.toString()));
       }
     } catch (IOException | RuntimeException e) {
       LOG.warn("无法把 {} 写入索引：{}", file, e.getMessage());
@@ -286,7 +274,11 @@ public final class QrIndex implements AutoCloseable {
     final BooleanSupplier cancelled;
     final long start;
     final Set<String> seen = new HashSet<>();
+    /** 索引库自己的文件（目录包含 data/index.db 时）：跳过，不计入扫描和失败。 */
+    final Set<String> own = ownFiles();
     final List<Row> pending = new ArrayList<>();
+    /** 索引中已有、但改动后无法再解析的文件：旧记录随下一批提交删除。 */
+    final List<String> stale = new ArrayList<>();
     long scanned;
     long indexed;
     long unchanged;
@@ -313,7 +305,7 @@ public final class QrIndex implements AutoCloseable {
         stopped = true;
         return java.nio.file.FileVisitResult.TERMINATE;
       }
-      if (!attrs.isRegularFile() || f.getFileName().toString().endsWith(".part")) {
+      if (!attrs.isRegularFile() || f.getFileName().toString().endsWith(".part") || own.contains(f.toString())) {
         return java.nio.file.FileVisitResult.CONTINUE;
       }
       scanned++;
@@ -330,6 +322,9 @@ public final class QrIndex implements AutoCloseable {
           Row row = parse(root, f, size, mtime);
           if (row == null) {
             failed++;
+            if (old != null) {
+              stale.add(key);
+            }
           } else {
             pending.add(row);
             indexed++;
@@ -338,10 +333,12 @@ public final class QrIndex implements AutoCloseable {
       } catch (IOException | RuntimeException e) {
         LOG.debug("索引跳过 {}：{}", f, e.getMessage());
         failed++;
+        if (known.containsKey(key)) {
+          stale.add(key);
+        }
       }
       if (inBatch == BATCH) {
-        write(pending);
-        pending.clear();
+        flush();
         inBatch = 0;
         listener.accept(progress(false));
         if (cancelled.getAsBoolean()) {
@@ -352,6 +349,14 @@ public final class QrIndex implements AutoCloseable {
       return java.nio.file.FileVisitResult.CONTINUE;
     }
 
+    /** 提交已解析的记录并删除失效的旧记录。 */
+    void flush() {
+      write(pending);
+      pending.clear();
+      delete(stale);
+      stale.clear();
+    }
+
     @Override
     public java.nio.file.FileVisitResult visitFileFailed(Path f, IOException e) {
       LOG.warn("索引跳过无法读取的 {}：{}", f, e.getMessage());
@@ -360,15 +365,29 @@ public final class QrIndex implements AutoCloseable {
     }
   }
 
+  /** 索引库及其 WAL、共享内存和回滚日志文件的真实路径写法，与遍历得到的路径可直接比较。 */
+  private Set<String> ownFiles() {
+    String db;
+    try {
+      db = file.toRealPath().toString();
+    } catch (IOException e) {
+      db = file.toAbsolutePath().normalize().toString();
+    }
+    return Set.of(db, db + "-wal", db + "-shm", db + "-journal");
+  }
+
   private record Row(String path, long size, long mtime, String patientId, String study,
       String series, String sop, String cuid, String ts, String modality, byte[] header) {}
 
-  /** 只读文件头（跳过像素等大数据）；缺少检索所需的 UID 时返回 null。 */
+  /**
+   * 只读文件头（跳过像素等大数据）；缺少检索所需的 UID 时返回 null。读取按文件大小限制：损坏的长度字段超出文件
+   * 剩余字节时立即失败，不按声明长度分配内存（默认会先分配 64 MB）。
+   */
   private static Row parse(String root, Path f, long size, long mtime) throws IOException {
     if (size == 0) {
       return null;
     }
-    try (var dis = new DicomInputStream(f.toFile())) {
+    try (var dis = DicomInputStream.createWithLimitFromFileLength(f.toFile())) {
       dis.setIncludeBulkData(DicomInputStream.IncludeBulkData.NO);
       Attributes fmi = dis.readFileMetaInformation();
       Attributes ds = dis.readDatasetUntilPixelData();
@@ -412,6 +431,29 @@ public final class QrIndex implements AutoCloseable {
           st.setString(9, r.ts());
           st.setString(10, r.modality());
           st.setBytes(11, r.header());
+          st.addBatch();
+        }
+        st.executeBatch();
+        c.commit();
+      } catch (SQLException e) {
+        c.rollback();
+        throw e;
+      } finally {
+        c.setAutoCommit(true);
+      }
+      return null;
+    });
+  }
+
+  private void delete(List<String> paths) {
+    if (paths.isEmpty()) {
+      return;
+    }
+    withLock(c -> {
+      try (var st = c.prepareStatement("DELETE FROM instance WHERE path = ?")) {
+        c.setAutoCommit(false);
+        for (String k : paths) {
+          st.setString(1, k);
           st.addBatch();
         }
         st.executeBatch();
