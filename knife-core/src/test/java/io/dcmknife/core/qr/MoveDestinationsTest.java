@@ -56,6 +56,24 @@ class MoveDestinationsTest {
   }
 
   @Test
+  void nonProductionEntryAtProductionAddressRefused() {
+    nodes.add(new Node("prod", "PACS", "10.0.0.9", 104, true, null, null), false);
+    nodes.add(new Node("alias", "WS", "10.0.0.9", 104, false, null, null), false);
+    assertThatThrownBy(() -> destinations.resolve("WS"))
+        .isInstanceOfSatisfying(DicomServiceException.class, e -> {
+          assertThat(e.getStatus()).isEqualTo(Status.MoveDestinationUnknown);
+          assertThat(e.getMessage()).contains("生产").contains("10.0.0.9:104");
+        });
+  }
+
+  @Test
+  void sameHostOtherPortIsNotProduction() throws Exception {
+    nodes.add(new Node("prod", "PACS", "10.0.0.9", 104, true, null, null), false);
+    nodes.add(new Node("ws", "WS", "10.0.0.9", 11112, false, null, null), false);
+    assertThat(destinations.resolve("WS").port()).isEqualTo(11112);
+  }
+
+  @Test
   void conflictingAddressesRefused() {
     nodes.add(new Node("a", "WS", "10.0.0.1", 104, false, null, null), false);
     nodes.add(new Node("b", "WS", "10.0.0.2", 104, false, null, null), false);
