@@ -109,6 +109,33 @@ class QrIndexTest {
   }
 
   @Test
+  void changedFileThatNoLongerParsesIsRemoved() throws Exception {
+    Path broken = TestDicom.ct().write(root.resolve("a.dcm"));
+    TestDicom.ct().write(root.resolve("b.dcm"));
+    index.sync(root, p -> {}, () -> false);
+    assertThat(index.count(root)).isEqualTo(2);
+
+    Files.writeString(broken, "rewritten, no longer dicom");
+    IndexProgress result = index.sync(root, p -> {}, () -> false);
+
+    assertThat(result.failed()).isOne();
+    assertThat(result.unchanged()).isOne();
+    assertThat(index.count(root)).isOne();
+  }
+
+  @Test
+  void putOfFileThatNoLongerParsesRemovesTheRow() throws Exception {
+    Path file = TestDicom.ct().write(root.resolve("one.dcm"));
+    index.put(root, file);
+    assertThat(index.count(root)).isOne();
+
+    Files.writeString(file, "rewritten, no longer dicom");
+    index.put(root, file);
+
+    assertThat(index.count(root)).isZero();
+  }
+
+  @Test
   void headerExcludesPixelData() {
     Path file = TestDicom.ct().patient("WANG^WU", "P9").write(root.resolve("a.dcm"));
     index.sync(root, p -> {}, () -> false);
