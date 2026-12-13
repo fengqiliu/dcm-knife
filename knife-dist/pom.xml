@@ -42,6 +42,12 @@
          The default build does nothing in this module: no JDK download, no jlink. -->
     <profile>
       <id>dist</id>
+      <repositories>
+        <repository>
+          <id>nroduit-mvn-repo-master</id>
+          <url>https://raw.githubusercontent.com/nroduit/mvn-repo/master/</url>
+        </repository>
+      </repositories>
       <build>
         <plugins>
           <!-- sqlite-jdbc native libraries go to lib/native so nothing is extracted to the system temp
@@ -51,6 +57,46 @@
             <artifactId>maven-dependency-plugin</artifactId>
             <version>${maven-dependency-plugin.version}</version>
             <executions>
+              <execution>
+                <id>opencv-codecs</id>
+                <phase>prepare-package</phase>
+                <goals><goal>copy</goal></goals>
+                <configuration>
+                  <outputDirectory>${project.build.directory}/opencv</outputDirectory>
+                  <artifactItems>
+                    <artifactItem>
+                      <groupId>org.dcm4che</groupId>
+                      <artifactId>dcm4che-imageio-opencv</artifactId>
+                      <version>${dcm4che.version}</version>
+                      <type>jar</type>
+                      <destFileName>dcm4che-imageio-opencv-5.36.0.jar</destFileName>
+                    </artifactItem>
+                    <artifactItem>
+                      <groupId>org.weasis.core</groupId>
+                      <artifactId>weasis-core-img</artifactId>
+                      <version>5.1.0</version>
+                      <type>jar</type>
+                      <destFileName>weasis-core-img-5.1.0.jar</destFileName>
+                    </artifactItem>
+                    <artifactItem>
+                      <groupId>org.weasis.thirdparty.org.opencv</groupId>
+                      <artifactId>opencv_java</artifactId>
+                      <version>5.1.0-dcm</version>
+                      <type>dll</type>
+                      <classifier>windows-x86-64</classifier>
+                      <destFileName>opencv_java.dll</destFileName>
+                    </artifactItem>
+                    <artifactItem>
+                      <groupId>org.weasis.thirdparty.org.opencv</groupId>
+                      <artifactId>libopencv_java</artifactId>
+                      <version>5.1.0-dcm</version>
+                      <type>so</type>
+                      <classifier>linux-x86-64</classifier>
+                      <destFileName>libopencv_java.so</destFileName>
+                    </artifactItem>
+                  </artifactItems>
+                </configuration>
+              </execution>
               <execution>
                 <id>sqlite-native</id>
                 <phase>prepare-package</phase>
@@ -112,6 +158,27 @@
                           </and>
                         </not>
                       </condition>
+                    </fail>
+                    <!-- Verify the two ImageIO jars and platform-specific Weasis JNI builds before assembly. -->
+                    <checksum algorithm="SHA-256" file="${project.build.directory}/opencv/dcm4che-imageio-opencv-5.36.0.jar"
+                        property="57f1510ebff4211f5d28612e1110c63f5a57d1c9f28b7568d3cf26f46d8fa2fe" verifyproperty="codec.0.valid"/>
+                    <fail message="Checksum mismatch: dcm4che-imageio-opencv-5.36.0.jar">
+                      <condition><not><istrue value="${codec.0.valid}"/></not></condition>
+                    </fail>
+                    <checksum algorithm="SHA-256" file="${project.build.directory}/opencv/weasis-core-img-5.1.0.jar"
+                        property="51f274f23f4febed41e093dc6d4858b704694ade30dbe999619eb7e9a8c284b3" verifyproperty="codec.1.valid"/>
+                    <fail message="Checksum mismatch: weasis-core-img-5.1.0.jar">
+                      <condition><not><istrue value="${codec.1.valid}"/></not></condition>
+                    </fail>
+                    <checksum algorithm="SHA-256" file="${project.build.directory}/opencv/opencv_java.dll"
+                        property="451ddf255063069ba5d8e197fd3f4a41df8b72690b3c898b9c350c7f35e86878" verifyproperty="codec.2.valid"/>
+                    <fail message="Checksum mismatch: opencv_java.dll">
+                      <condition><not><istrue value="${codec.2.valid}"/></not></condition>
+                    </fail>
+                    <checksum algorithm="SHA-256" file="${project.build.directory}/opencv/libopencv_java.so"
+                        property="fe4b05ccb651aa68d2013542fb33f7a86ca4bb2980ac4a34aa3165809cef16af" verifyproperty="codec.3.valid"/>
+                    <fail message="Checksum mismatch: libopencv_java.so">
+                      <condition><not><istrue value="${codec.3.valid}"/></not></condition>
                     </fail>
                     <!-- jlink refuses to write into an existing directory -->
                     <delete dir="${project.build.directory}/runtime-win-x64"/>

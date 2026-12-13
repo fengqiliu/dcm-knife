@@ -11,6 +11,21 @@
 
   <files>
     <file>
+      <source>${project.build.directory}/opencv/dcm4che-imageio-opencv-5.36.0.jar</source>
+      <outputDirectory>lib</outputDirectory>
+      <fileMode>0644</fileMode>
+    </file>
+    <file>
+      <source>${project.build.directory}/opencv/weasis-core-img-5.1.0.jar</source>
+      <outputDirectory>lib</outputDirectory>
+      <fileMode>0644</fileMode>
+    </file>
+    <file>
+      <source>${project.build.directory}/opencv/libopencv_java.so</source>
+      <outputDirectory>lib/native</outputDirectory>
+      <fileMode>0644</fileMode>
+    </file>
+    <file>
       <source>launcher/dcmknife</source>
       <outputDirectory>/</outputDirectory>
       <fileMode>0755</fileMode>

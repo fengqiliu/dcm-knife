@@ -4,7 +4,9 @@ dcmknife 的发布包包含下列第三方软件。各组件版本以发布包 `
 
 | 组件 | 用途 | 许可 | 项目地址 |
 |---|---|---|---|
-| dcm4che (dcm4che-core、dcm4che-net、dcm4che-dict、dcm4che-dcmr、dcm4che-deident、dcm4che-image、dcm4che-imageio) | DICOM 读写、网络协议、脱敏、缩略图解码 | Mozilla Public License 1.1 (MPL 1.1)，按 MPL 1.1 授权使用 | https://github.com/dcm4che/dcm4che |
+| dcm4che (dcm4che-core、dcm4che-net、dcm4che-dict、dcm4che-dcmr、dcm4che-deident、dcm4che-image、dcm4che-imageio、dcm4che-imageio-opencv) | DICOM 读写、网络协议、脱敏、缩略图解码 | Mozilla Public License 1.1 (MPL 1.1)，按 MPL 1.1 授权使用 | https://github.com/dcm4che/dcm4che |
+| Weasis Core Image 5.1.0 | OpenCV Java 接口 | EPL 2.0 / Apache License 2.0 | https://github.com/nroduit/weasis-core-img |
+| OpenCV 5.1.0-dcm（Weasis 构建） | 压缩影像首帧解码 | Apache License 2.0 | https://github.com/nroduit/opencv |
 | picocli | 命令行解析 | Apache License 2.0 | https://github.com/remkop/picocli |
 | Jackson (jackson-core、jackson-databind、jackson-annotations、jackson-dataformat-csv、jackson-datatype-jsr310) | JSON、CSV 读写 | Apache License 2.0 | https://github.com/FasterXML/jackson |
 | logback (logback-classic、logback-core) | 日志 | EPL 1.0 与 LGPL 2.1 双许可（任选其一） | https://logback.qos.ch |

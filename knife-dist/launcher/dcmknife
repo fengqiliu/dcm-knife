@@ -1,3 +1,3 @@
 #!/bin/sh
 DK_HOME=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-exec "$DK_HOME/runtime/bin/java" -Ddcmknife.home="$DK_HOME" -Dorg.sqlite.lib.path="$DK_HOME/lib/native" -cp "$DK_HOME/lib/*" io.dcmknife.cli.Main "$@"
+exec "$DK_HOME/runtime/bin/java" -Ddcmknife.home="$DK_HOME" -Djava.library.path="$DK_HOME/lib/native" -Dorg.sqlite.lib.path="$DK_HOME/lib/native" -cp "$DK_HOME/lib/*" io.dcmknife.cli.Main "$@"

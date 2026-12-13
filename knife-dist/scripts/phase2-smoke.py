@@ -17,7 +17,7 @@ from urllib.request import build_opener, ProxyHandler, Request
 import zipfile
 
 
-def synthetic_ct():
+def synthetic_ct(syntax='1.2.840.10008.1.2.1', frame=None, bits=12):
     """Small explicit VR little-endian Part 10 test object, no patient data."""
     def tag(group, key, vr, value):
         if isinstance(value, int):
@@ -30,18 +30,33 @@ def synthetic_ct():
         size = struct.pack('<HI', 0, len(value)) if vr in ('OW', 'OB') else struct.pack('<H', len(value))
         return head + size + value
 
+    pixels = tag(32736, 16, 'OW', struct.pack('<64H', *range(64)))
+    if frame is not None:
+        frame += bytes(len(frame) % 2)
+        pixels = (struct.pack('<HH2sHI', 32736, 16, b'OB', 0, 0xffffffff)
+                  + struct.pack('<HHI', 65534, 57344, 0)
+                  + struct.pack('<HHI', 65534, 57344, len(frame)) + frame
+                  + struct.pack('<HHI', 65534, 57565, 0))
     sop = '1.2.840.10008.5.1.4.1.1.2'
     uid = '2.25.' + str(secrets.randbits(120))
     meta = (tag(2, 1, 'OB', b'\0\1') + tag(2, 2, 'UI', sop) + tag(2, 3, 'UI', uid)
-            + tag(2, 16, 'UI', '1.2.840.10008.1.2.1') + tag(2, 18, 'UI', uid + '.3'))
+            + tag(2, 16, 'UI', syntax) + tag(2, 18, 'UI', uid + '.3'))
     return (bytes(128) + b'DICM' + tag(2, 0, 'UL', struct.pack('<I', len(meta))) + meta
             + tag(8, 22, 'UI', sop) + tag(8, 24, 'UI', uid) + tag(8, 96, 'CS', 'CT')
             + tag(16, 16, 'PN', 'TEST^ONLY') + tag(16, 32, 'LO', 'QA001')
             + tag(32, 13, 'UI', uid + '.1') + tag(32, 14, 'UI', uid + '.2')
             + tag(40, 2, 'US', 1) + tag(40, 4, 'CS', 'MONOCHROME2')
             + tag(40, 16, 'US', 8) + tag(40, 17, 'US', 8)
-            + b''.join(tag(40, 256 + i, 'US', n) for i, n in enumerate((16, 12, 11, 0)))
-            + tag(32736, 16, 'OW', struct.pack('<64H', *range(64)))), uid
+            + b''.join(tag(40, 256 + i, 'US', n) for i, n in enumerate((16, bits, bits - 1, 0)))
+            + pixels), uid
+
+
+# Lossless JPEG 2000 codestream of the same 8x8 ramp (16 bits, values 0..63); only OpenCV decodes it.
+J2K_RAMP = bytes.fromhex(
+    'ff4fff5100290000000000080000000800000000000000000000000800000008000000000000000000010f0101ff52000c0000000100030404'
+    '0001ff5c000d4080888890888890888890ff640025000143726561746564206279204f70656e4a5045472076657273696f6e20322e352e34'
+    'ff90000a00000000003c0001ff93cffc300c0a0cbfc0007c20c003ea020003043fc0003a1c001f38300cff7f0b3d87c000114000f9018022'
+    '17037fe7ffd9')
 
 
 def exercise(url, token, command, home):
@@ -83,6 +98,13 @@ def exercise(url, token, command, home):
 
     assert uid in inspect(source)
     assert api('files/thumbnail?' + urlencode({'path': source})).startswith(b'\x89PNG')
+    thumbs = []
+    for name, syntax, frame in (('native.dcm', '1.2.840.10008.1.2.1', None),
+                                ('j2k.dcm', '1.2.840.10008.1.2.4.90', J2K_RAMP)):
+        path = api('files/upload?' + urlencode({'dir': root, 'name': name}),
+                   synthetic_ct(syntax, frame, bits=16)[0])['path']
+        thumbs.append(api('files/thumbnail?' + urlencode({'path': path})))
+    assert thumbs[0].startswith(b'\x89PNG') and thumbs[1] == thumbs[0], 'JPEG 2000 thumbnail differs'
 
     def task(kind, **options):
         job = api('tasks/' + kind, options)
@@ -128,7 +150,7 @@ def exercise(url, token, command, home):
         assert api('diagnosis/detail?key=' + history['items'][0]['key'])['presentationContexts']
     api('session/logout', {})
     api('files/roots', expected=401)
-    print('PASS assets, login, scope, upload, thumbnail, edit, anon, Echo, Store, ZIP, MWL reload, reports, logout')
+    print('PASS assets, login, scope, upload, thumbnail, J2K thumbnail, edit, anon, Echo, Store, ZIP, MWL reload, reports, logout')
 
 
 def run(archive):
@@ -145,7 +167,8 @@ def run(archive):
                     if not entry.is_dir():
                         (Path(tmp) / entry.filename).chmod((entry.external_attr >> 16) & 0o777)
         app = Path(tmp) / archive.stem
-        command = ([str(app / 'runtime/bin/java.exe'), '-cp', str(app / 'lib/*'), 'io.dcmknife.cli.Main']
+        command = ([str(app / 'runtime/bin/java.exe'), '-Dorg.sqlite.lib.path=' + str(app / 'lib/native'),
+                    '-Djava.library.path=' + str(app / 'lib/native'), '-cp', str(app / 'lib/*'), 'io.dcmknife.cli.Main']
                    if os.name == 'nt' else [str(app / 'dcmknife')])
         command_home = ['--home', str(app)]
         version = subprocess.check_output(command + ['version', '--format', 'json'] + command_home, timeout=20)

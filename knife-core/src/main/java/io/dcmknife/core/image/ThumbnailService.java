@@ -26,7 +26,7 @@ import org.dcm4che3.io.DicomInputStream;
  * 缩略图：解码首帧，应用文件自带的默认窗宽窗位，等比缩小后输出 PNG。
  *
  * <p>未压缩、RLE 和标准 JPEG（基线 8 位）用纯 Java 解码；dcm4che 默认把 JPEG 映射到 OpenCV，这里改用 JDK 自带的 JPEG
- * 解码器。其他压缩格式没有可用的解码器时报 {@link ErrorCode#PREVIEW_UNSUPPORTED}。
+ * 解码器。发行包另带 OpenCV 解码插件，其他压缩格式没有可用的解码器时报 {@link ErrorCode#PREVIEW_UNSUPPORTED}。
  */
 public final class ThumbnailService {
   public static final int DEFAULT_SIZE = 256;
@@ -71,6 +71,9 @@ public final class ThumbnailService {
       reader.setInput(in);
       DicomImageReadParam param = (DicomImageReadParam) reader.getDefaultReadParam();
       return reader.read(0, param);
+    } catch (LinkageError e) {
+      // ImageIO 可能已注册插件，但对应平台的 JNI 库不存在或不能加载。
+      throw unsupported(ts);
     } catch (IOException | RuntimeException e) {
       throw new KnifeException(ErrorCode.IO_ERROR, "无法解码图像：" + e.getMessage(), e);
     } finally {
@@ -100,7 +103,7 @@ public final class ThumbnailService {
     try {
       ImageReaderFactory.getImageReader(param).dispose();
       return true;
-    } catch (RuntimeException e) {
+    } catch (RuntimeException | LinkageError e) {
       return false;
     }
   }
