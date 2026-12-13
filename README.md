@@ -10,7 +10,7 @@ RIS/PACS 对接调试用的 DICOM 工具，面向到医院现场的实施工程�
 - **看文件**：完整 tag 树（含私有 tag、序列嵌套）、传输语法、文件元信息、字符集诊断与修复，首帧缩略图（含无损 JPEG、JPEG-LS、JPEG 2000）。
 - **改文件**：单个/批量修改 tag、脱敏，按内置或文件模板生成分层测试数据（`gen`）。
 - **SCU**：C-ECHO、C-FIND（Patient/Study/Series/Image 与 Modality Worklist）、C-STORE（批量、可续传）、C-MOVE、C-GET。
-- **模拟服务端**：Storage SCP、MWL SCP（JSON/CSV 驱动）、Query/Retrieve SCP（基于本地目录的 SQLite 索引）。
+- **模拟服务端**：Storage SCP（含存储承诺回报和故障模拟）、MWL SCP（JSON/CSV 驱动，接收 MPPS 并与工作列表对照）、Query/Retrieve SCP（基于本地目录的 SQLite 索引）。
 - **协商诊断**：每次关联输出可读的诊断报告，附中文原因和排查建议。
 - **界面**：`dcmknife ui` 在浏览器中提供以上功能的表单化操作。
 - **可被 Agent 调用**：所有命令非交互运行，`--format json/jsonl` 输出稳定的结构化结果，`capabilities` 和 `schema` 命令描述命令、参数与错误码。
