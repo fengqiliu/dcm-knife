@@ -7,6 +7,7 @@ from urllib.request import build_opener, ProxyHandler
 from urllib.error import HTTPError
 import hashlib
 import json
+import locale
 import os
 from pathlib import Path
 import queue
@@ -18,6 +19,17 @@ import time
 import zipfile
 from contextlib import contextmanager
 
+
+
+def folder_prefix(name, fallback):
+    """java.exe cannot start from a path the Windows ANSI code page cannot represent (Chinese on English
+    Windows); keep the Chinese name where it works and fall back to ASCII elsewhere."""
+    if os.name == 'nt':
+        try:
+            name.encode(locale.getencoding())
+        except UnicodeEncodeError:
+            return fallback
+    return name
 
 def check(ok, message):
     if not ok:
@@ -231,7 +243,7 @@ if __name__ == '__main__':
     parser.add_argument('--codecs', action='store_true', help='Check lossless codecs and missing-library fallback')
     args = parser.parse_args()
     archive = args.archive.resolve()
-    with tempfile.TemporaryDirectory(prefix='QR 测试 ', dir=archive.parent if os.name == 'nt' else None) as tmp:
+    with tempfile.TemporaryDirectory(prefix=folder_prefix('QR 测试 ', 'qr smoke '), dir=archive.parent if os.name == 'nt' else None) as tmp:
         package = Package(archive, Path(tmp))
         if args.codecs:
             codecs(package, False)
