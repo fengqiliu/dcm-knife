@@ -6,7 +6,10 @@ import io.dcmknife.core.diag.AssociationReport.Endpoint;
 import io.dcmknife.core.diag.DiagnosisStore;
 import io.dcmknife.core.diag.PduLogCapture;
 import io.dcmknife.core.diag.ReportBuilder;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.result.ErrorCode;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -86,6 +89,14 @@ public final class ScuConnector implements AutoCloseable {
    * 建立关联。失败时（连接失败、被拒、没有任何表示上下文被接受）保存诊断报告并抛出 {@link AssociationFailure}。
    */
   public Connected connect(Node remote, AAssociateRQ rq) throws AssociationFailure {
+    return connect(remote, rq, StopSignal.NEVER);
+  }
+
+  /**
+   * 与 {@link #connect(Node, AAssociateRQ)} 相同，但 {@code stop} 被触发时不再等待连接和关联协商，立即以
+   * {@code STOPPED} 失败；之后才建立的关联会被中止。
+   */
+  public Connected connect(Node remote, AAssociateRQ rq, StopSignal stop) throws AssociationFailure {
     rq.setCallingAET(callingAet);
     rq.setCalledAET(remote.aet());
     ReportBuilder report = ReportBuilder.outbound(new Endpoint(callingAet, null, null),
@@ -96,7 +107,10 @@ public final class ScuConnector implements AutoCloseable {
     remoteConn.setPort(remote.port());
     Association as;
     try {
-      as = ae.connect(local, remoteConn, rq);
+      as = stop == StopSignal.NEVER ? ae.connect(local, remoteConn, rq) : connectStoppable(remoteConn, rq, stop);
+    } catch (Stopped e) {
+      report.failed(ErrorCode.STOPPED.toError("建立关联时按要求停止"));
+      throw new AssociationFailure(finishReport(report, capture, store), report.error(), null);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw fail(report, capture, e);
@@ -114,6 +128,42 @@ public final class ScuConnector implements AutoCloseable {
       throw new AssociationFailure(finished, error, null);
     }
     return new Connected(as, report, capture, store);
+  }
+
+  /** 停止信号先于关联建立到达。 */
+  private static final class Stopped extends Exception {
+    Stopped() {
+      super(null, null, false, false);
+    }
+  }
+
+  /** 在执行线程上建立关联，调用方等待结果或停止信号，先到者为准；停止后才建立的关联立即中止。 */
+  private Association connectStoppable(Connection remoteConn, AAssociateRQ rq, StopSignal stop) throws Exception {
+    if (stop.stopped()) {
+      throw new Stopped();
+    }
+    var result = new CompletableFuture<Association>();
+    executor.execute(() -> {
+      try {
+        Association as = ae.connect(local, remoteConn, rq);
+        if (!result.complete(as)) {
+          as.abort();
+        }
+      } catch (Throwable e) {
+        result.completeExceptionally(e);
+      }
+    });
+    Runnable detach = stop.onStop(() -> result.completeExceptionally(new Stopped()));
+    try {
+      return result.get();
+    } catch (ExecutionException e) {
+      if (e.getCause() instanceof Exception cause) {
+        throw cause;
+      }
+      throw e;
+    } finally {
+      detach.run();
+    }
   }
 
   private AssociationFailure fail(ReportBuilder report, PduLogCapture capture, Exception e) {

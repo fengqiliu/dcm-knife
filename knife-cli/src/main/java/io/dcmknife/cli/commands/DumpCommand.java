@@ -13,6 +13,7 @@ import io.dcmknife.core.dump.DumpOptions;
 import io.dcmknife.core.dump.DumpResult;
 import io.dcmknife.core.dump.DumpService;
 import io.dcmknife.core.event.KnifeEvent;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
@@ -62,7 +63,7 @@ public final class DumpCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err());
+    var ctx = parent.context(global);
     return Runner.execute(ctx, NAME, this::run, DumpTextView::render);
   }
 
@@ -74,13 +75,13 @@ public final class DumpCommand implements Callable<Integer> {
       return CommandResult.success(NAME, service.dump(inputs.getFirst(), opts));
     }
     return switch (ctx.format()) {
-      case JSON -> runJson(service, opts);
-      case JSONL -> runStreaming(service, opts, (path, r) -> ctx.events()
+      case JSON -> runJson(service, opts, ctx.stop());
+      case JSONL -> runStreaming(service, opts, ctx.stop(), (path, r) -> ctx.events()
           .emit(KnifeEvent.of("file", toEventData(r))), e -> ctx.events()
           .emit(KnifeEvent.of("file_error", toEventData(e))));
       case TEXT -> {
         PrintStream out = ctx.output().out();
-        yield runStreaming(service, opts, (path, r) -> {
+        yield runStreaming(service, opts, ctx.stop(), (path, r) -> {
           DumpTextView.separator(out, path);
           DumpTextView.tree(r, out);
         }, e -> {
@@ -91,7 +92,7 @@ public final class DumpCommand implements Callable<Integer> {
     };
   }
 
-  private CommandResult runJson(DumpService service, DumpOptions opts) {
+  private CommandResult runJson(DumpService service, DumpOptions opts, StopSignal stop) {
     long count;
     try (Stream<Path> files = DicomFiles.walk(inputs)) {
       count = files.limit(JSON_FILE_LIMIT + 1L).count();
@@ -101,25 +102,35 @@ public final class DumpCommand implements Callable<Integer> {
           "文件数超过 " + JSON_FILE_LIMIT + " 个");
     }
     List<Object> results = new ArrayList<>();
-    int[] failed = {0};
+    int failed = 0;
+    boolean stopped = false;
     try (Stream<Path> files = DicomFiles.walk(inputs)) {
-      files.forEach(path -> {
+      for (Path path : (Iterable<Path>) files::iterator) {
+        if (stop.stopped()) {
+          stopped = true;
+          break;
+        }
         Object r = dumpOne(service, opts, path);
         if (r instanceof FileError) {
-          failed[0]++;
+          failed++;
         }
         results.add(r);
-      });
+      }
     }
-    return finish(new MultiResult(results, results.size(), failed[0]), failed[0]);
+    return finish(new MultiResult(results, results.size(), failed), failed, stopped);
   }
 
-  private CommandResult runStreaming(DumpService service, DumpOptions opts,
+  private CommandResult runStreaming(DumpService service, DumpOptions opts, StopSignal stop,
       FileConsumer onFile, Consumer<FileError> onError) {
     int total = 0;
     int failed = 0;
+    boolean stopped = false;
     try (Stream<Path> files = DicomFiles.walk(inputs)) {
       for (Path path : (Iterable<Path>) files::iterator) {
+        if (stop.stopped()) {
+          stopped = true;
+          break;
+        }
         total++;
         Object r = dumpOne(service, opts, path);
         if (r instanceof FileError e) {
@@ -130,7 +141,7 @@ public final class DumpCommand implements Callable<Integer> {
         }
       }
     }
-    return finish(new Summary(total, failed), failed);
+    return finish(new Summary(total, failed), failed, stopped);
   }
 
   private static Object dumpOne(DumpService service, DumpOptions opts, Path path) {
@@ -145,7 +156,11 @@ public final class DumpCommand implements Callable<Integer> {
     }
   }
 
-  private static CommandResult finish(Object result, int failed) {
+  /** @param stopped 进程内调用方要求停止，剩余文件未读取 */
+  private static CommandResult finish(Object result, int failed, boolean stopped) {
+    if (stopped) {
+      return CommandResult.failure(NAME, ErrorCode.STOPPED.toError("已按要求停止，剩余文件未读取"), result);
+    }
     if (failed == 0) {
       return CommandResult.success(NAME, result);
     }

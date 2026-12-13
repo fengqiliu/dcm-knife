@@ -7,6 +7,7 @@ import io.dcmknife.cli.Runner;
 import io.dcmknife.cli.output.Format;
 import io.dcmknife.cli.text.StoreTextView;
 import io.dcmknife.core.config.Node;
+import io.dcmknife.core.config.NodeStore;
 import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.result.ErrorCode;
@@ -53,7 +54,7 @@ public final class StoreCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err());
+    var ctx = parent.context(global);
     return Runner.execute(ctx, NAME, this::run, StoreTextView::summary);
   }
 
@@ -66,10 +67,12 @@ public final class StoreCommand implements Callable<Integer> {
     }
     Node node = network.resolve(ctx, target);
     network.callingAet(ctx); // 提前校验 --calling-ae
-    var service = new StoreService(ctx.paths(), () -> network.connector(ctx));
+    var service = new StoreService(ctx.paths(), () -> network.connector(ctx),
+        new NodeStore(ctx.paths()).list());
     EventSink sink = ctx.format() == Format.TEXT
         ? StoreTextView.eventPrinter(ctx.output().out()) : ctx.events();
-    StoreResult r = service.run(new StoreRequest(node, inputs, parallel, resume, confirmProduction), sink);
+    StoreResult r = service.run(new StoreRequest(node, inputs, parallel, resume, confirmProduction), sink,
+        ctx.stop());
     if (r.failed() + r.notSent() > 0) {
       return CommandResult.failure(NAME, ErrorCode.PARTIAL_FAILURE.toError(
           r.failed() + " 个失败、" + r.notSent() + " 个未发送；可用 --resume " + r.jobId() + " 续传"), r);

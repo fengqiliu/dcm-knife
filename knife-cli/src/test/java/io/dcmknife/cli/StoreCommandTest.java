@@ -86,6 +86,29 @@ class StoreCommandTest {
   }
 
   @Test
+  void aliasAtProductionAddressNeedsProductionConfirmation(@TempDir Path d) {
+    TestDicom.ct().write(d.resolve("in/a.dcm"));
+    var scp = receiver(d.resolve("recv"), null);
+    try {
+      var h = CliHarness.withHome(d.resolve("home"));
+      h.run("node", "add", "prod", "RECV@127.0.0.1:" + scp.port(), "--production");
+      h.run("node", "add", "alias", "RECV@127.0.0.1:" + scp.port());
+      var denied = h.run("store", "alias", d.resolve("in").toString(), "--format", "json");
+      assertThat(denied.exitCode()).isEqualTo(3);
+      assertThat(denied.stdoutJson().at("/error/code").asText()).isEqualTo("CONFIRMATION_REQUIRED");
+      assertThat(denied.stdoutJson().at("/error/message").asText()).endsWith("--confirm-production prod");
+      var wrong = h.run("store", "alias", d.resolve("in").toString(), "--confirm-production", "alias",
+          "--format", "json");
+      assertThat(wrong.stdoutJson().at("/error/code").asText()).isEqualTo("PRODUCTION_CONFIRMATION_MISMATCH");
+      var ok = h.run("store", "alias", d.resolve("in").toString(), "--confirm-production", "prod",
+          "--format", "json");
+      assertThat(ok.exitCode()).isZero();
+    } finally {
+      scp.stop();
+    }
+  }
+
+  @Test
   void requiresInputsUnlessResume() {
     var r = CliHarness.run("store", "RECV@127.0.0.1:104", "--format", "json");
     assertThat(r.exitCode()).isEqualTo(2);

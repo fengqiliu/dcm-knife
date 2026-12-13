@@ -11,6 +11,8 @@ import org.dcm4che3.net.service.DicomServiceException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class MoveDestinationsTest {
   @TempDir java.nio.file.Path home;
@@ -64,6 +66,16 @@ class MoveDestinationsTest {
           assertThat(e.getStatus()).isEqualTo(Status.MoveDestinationUnknown);
           assertThat(e.getMessage()).contains("生产").contains("10.0.0.9:104");
         });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"127.000.000.001", "127.1", "2130706433", "127.0.0.1.", "LOCALHOST"})
+  void alternativeSpellingOfProductionAddressRefused(String host) {
+    nodes.add(new Node("prod", "PACS", host.equals("LOCALHOST") ? "localhost" : "127.0.0.1", 11112, true, null, null),
+        false);
+    nodes.add(new Node("alias", "WS", host, 11112, false, null, null), false);
+    assertThatThrownBy(() -> destinations.resolve("WS"))
+        .isInstanceOfSatisfying(DicomServiceException.class, e -> assertThat(e.getMessage()).contains("生产"));
   }
 
   @Test

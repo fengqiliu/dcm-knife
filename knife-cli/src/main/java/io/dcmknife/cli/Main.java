@@ -2,6 +2,7 @@ package io.dcmknife.cli;
 
 import io.dcmknife.cli.output.Format;
 import io.dcmknife.cli.output.OutputWriter;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.result.ErrorCode;
 import java.io.PrintStream;
@@ -25,9 +26,22 @@ public final class Main {
 
   /** 供测试注入输出流。不读 stdin。 */
   public static int run(String[] args, PrintStream out, PrintStream err) {
+    return run(args, out, err, new StopSignal(), false);
+  }
+
+  /**
+   * 进程内调用（如 MCP 服务）：{@code stop} 被触发后，支持停止的命令（store、anon、edit、gen、get、move、
+   * charset fix、scp）在当前文件或子操作之后结束，照常输出结果。每次调用使用新的信号。日志由调用方的进程配置，
+   * 命令不重新配置日志（否则会替换掉调用方和其他进程内任务的日志文件）。
+   */
+  public static int run(String[] args, PrintStream out, PrintStream err, StopSignal stop) {
+    return run(args, out, err, stop, true);
+  }
+
+  private static int run(String[] args, PrintStream out, PrintStream err, StopSignal stop, boolean inProcess) {
     Format format = Format.sniff(Arrays.asList(args));
     PrintStream helpOut = format.isJson() ? err : out;
-    CommandLine cl = new CommandLine(new KnifeCommand(out, err));
+    CommandLine cl = new CommandLine(new KnifeCommand(out, err, stop, inProcess));
     cl.setOut(new PrintWriter(helpOut, true, helpOut.charset()));
     cl.setErr(new PrintWriter(err, true, err.charset()));
     cl.setCaseInsensitiveEnumValuesAllowed(true);

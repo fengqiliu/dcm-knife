@@ -1,5 +1,6 @@
 package io.dcmknife.core.scu;
 
+import io.dcmknife.core.config.Node;
 import io.dcmknife.core.config.ProductionGuard;
 import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.StatusExplainer;
@@ -18,10 +19,14 @@ import io.dcmknife.core.result.KnifeException;
 import io.dcmknife.core.scp.InstanceReceiver;
 import io.dcmknife.core.scp.ReceivedFileWriter;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
@@ -43,14 +48,31 @@ import org.dcm4che3.net.service.BasicCStoreSCP;
 public class RetrieveService {
   private final EventSink progress;
   private final StopSignal stop;
+  private final List<Node> knownNodes;
+  private Duration cancelGrace = DEFAULT_CANCEL_GRACE;
 
   public RetrieveService() {
     this(EventSink.NOOP, StopSignal.NEVER);
   }
 
   public RetrieveService(EventSink progress, StopSignal stop) {
+    this(progress, stop, List.of());
+  }
+
+  /** @param knownNodes 节点配置；move 的目标地址与其中某个生产节点相同时按该生产节点要求确认 */
+  public RetrieveService(EventSink progress, StopSignal stop, List<Node> knownNodes) {
     this.progress = progress;
     this.stop = stop;
+    this.knownNodes = List.copyOf(knownNodes);
+  }
+
+  /** 发出 C-CANCEL 后等待最终响应的时长，超过后中止关联。 */
+  public static final Duration DEFAULT_CANCEL_GRACE = Duration.ofSeconds(5);
+
+  /** 修改发出 C-CANCEL 后等待最终响应的时长（测试用）。 */
+  public RetrieveService withCancelGrace(Duration grace) {
+    this.cancelGrace = grace;
+    return this;
   }
 
   private static final Pattern UID_FORMAT = Pattern.compile("[0-9]+(\\.[0-9]+)*");
@@ -90,7 +112,7 @@ public class RetrieveService {
     if (dest == null || dest.isBlank() || dest.length() > 16 || dest.indexOf('\\') >= 0) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--dest 必须是 1–16 个字符的 AE Title，且不含反斜杠");
     }
-    ProductionGuard.check(req.node(), req.confirmProduction());
+    ProductionGuard.check(req.node(), knownNodes, req.confirmProduction());
 
     var rq = new AAssociateRQ();
     rq.addPresentationContext(new PresentationContext(1, cuid, UID.ExplicitVRLittleEndian,
@@ -152,7 +174,7 @@ public class RetrieveService {
       List<String> stored, Invocation invocation) {
     Connected conn;
     try {
-      conn = connector.connect(req.node(), rq);
+      conn = connector.connect(req.node(), rq, stop);
     } catch (AssociationFailure f) {
       return new RetrieveResult(0, 0, 0, 0, null, List.of(), List.of(), f.report(), f.error());
     }
@@ -164,10 +186,20 @@ public class RetrieveService {
           return new RetrieveResult(0, 0, 0, 0, null, List.of(), List.of(), conn.finish(), null);
         }
         invocation.send(conn.as(), handler);
-        Runnable detach = stop.onStop(() -> handler.requestCancel(conn.as()));
+        var waiting = new AtomicBoolean(true);
+        // 停止时发 C-CANCEL；对方在宽限时间内没有给出最终响应就中止关联
+        Runnable detach = stop.onStop(() -> {
+          handler.requestCancel(conn.as());
+          CompletableFuture.delayedExecutor(cancelGrace.toMillis(), TimeUnit.MILLISECONDS).execute(() -> {
+            if (waiting.get() && handler.finalStatus == null) {
+              conn.as().abort();
+            }
+          });
+        });
         try {
           conn.as().waitForOutstandingRSP();
         } finally {
+          waiting.set(false);
           detach.run();
         }
         conn.report().operationDone();
@@ -191,6 +223,10 @@ public class RetrieveService {
       } catch (Exception e) {
         conn.report().failed(e);
         error = conn.report().error();
+      }
+      if (handler.finalStatus == null && stop.stopped()) {
+        error = ErrorCode.STOPPED.toError("已按要求停止；发出 C-CANCEL 后对方没有给出最终响应，关联已中止");
+        conn.report().failed(error);
       }
       AssociationReport report = conn.finish();
       List<String> files;

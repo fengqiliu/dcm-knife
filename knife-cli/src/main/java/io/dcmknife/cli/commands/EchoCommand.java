@@ -34,14 +34,14 @@ public final class EchoCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err());
+    var ctx = parent.context(global);
     return Runner.execute(ctx, NAME, this::run, EchoCommand::render);
   }
 
   private CommandResult run(CommandContext ctx) {
     Node node = network.resolve(ctx, target);
     try (ScuConnector connector = network.connector(ctx)) {
-      var r = new EchoService().echo(connector, node);
+      var r = new EchoService(ctx.stop()).echo(connector, node);
       var view = new EchoView(node.name(), node.aet(), node.host(), node.port(), connector.callingAet(),
           r.status());
       CommandResult result = r.ok() ? CommandResult.success(NAME, view)

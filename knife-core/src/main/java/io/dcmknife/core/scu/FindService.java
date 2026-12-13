@@ -5,6 +5,7 @@ import io.dcmknife.core.diag.StatusExplainer;
 import io.dcmknife.core.diag.StatusInfo;
 import io.dcmknife.core.dicom.AttributesJson;
 import io.dcmknife.core.dicom.TagPath;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.net.AssociationFailure;
 import io.dcmknife.core.net.Connected;
 import io.dcmknife.core.net.ScuConnector;
@@ -30,6 +31,15 @@ import org.dcm4che3.net.pdu.PresentationContext;
 
 /** C-FIND（Patient/Study/Series/Image 层级和 Modality Worklist）。收到 maxResults 条后发送 C-CANCEL。 */
 public class FindService {
+  private final StopSignal stop;
+
+  public FindService() {
+    this(StopSignal.NEVER);
+  }
+
+  public FindService(StopSignal stop) {
+    this.stop = stop;
+  }
   static final String SPS = "ScheduledProcedureStepSequence[0].";
 
   static final Map<Level, List<String>> DEFAULT_RETURN_KEYS = Map.of(
@@ -68,13 +78,14 @@ public class FindService {
     String level = req.level().name();
     Connected conn;
     try {
-      conn = connector.connect(req.node(), rq);
+      conn = connector.connect(req.node(), rq, stop);
     } catch (AssociationFailure f) {
       return new FindResult(level, cuid, 0, false, List.of(), null, f.report(), f.error());
     }
     try (conn) {
       var handler = new Collector(conn.as(), req.maxResults());
       KnifeError error = null;
+      Runnable detach = stop.onStop(conn.as()::abort);
       try {
         Association as = conn.as();
         String ts = as.getTransferSyntaxesFor(cuid).iterator().next();
@@ -96,6 +107,12 @@ public class FindService {
       } catch (Exception e) {
         conn.report().failed(e);
         error = conn.report().error();
+      } finally {
+        detach.run();
+      }
+      if (error != null && stop.stopped()) {
+        error = ErrorCode.STOPPED.toError("已按要求停止，关联已中止");
+        conn.report().failed(error);
       }
       AssociationReport report = conn.finish();
       List<Map<String, Object>> matches;

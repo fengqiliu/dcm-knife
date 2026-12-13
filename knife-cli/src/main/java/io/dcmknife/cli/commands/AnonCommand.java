@@ -56,13 +56,13 @@ public final class AnonCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err());
+    var ctx = parent.context(global);
     return Runner.execute(ctx, NAME, this::run, AnonCommand::render);
   }
 
   private CommandResult run(CommandContext ctx) {
     var opts = new AnonOptions(output, keepUids, patientNamePattern, patientIdPattern, keepPrivate, mapping);
-    AnonResult result = new AnonService(ctx.paths()).run(inputs, opts, ctx.events());
+    AnonResult result = new AnonService(ctx.paths()).run(inputs, opts, ctx.events(), ctx.stop());
     CommandResult r = result.summary().failed() == 0
         ? CommandResult.success(NAME, result)
         : CommandResult.failure(NAME,

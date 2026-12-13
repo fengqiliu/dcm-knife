@@ -6,6 +6,7 @@ import io.dcmknife.cli.KnifeCommand;
 import io.dcmknife.cli.Runner;
 import io.dcmknife.cli.commands.RetrieveSupport.RetrieveView;
 import io.dcmknife.cli.text.RetrieveTextView;
+import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.net.ScuConnector;
 import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.scu.Level;
@@ -51,7 +52,7 @@ public final class GetCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err());
+    var ctx = parent.context(global);
     return Runner.execute(ctx, NAME, this::run, RetrieveTextView::render);
   }
 
@@ -61,7 +62,7 @@ public final class GetCommand implements Callable<Integer> {
     network.callingAet(ctx); // 提前校验 --calling-ae
     Path dir = (output != null ? output : ctx.paths().retrieved()).toAbsolutePath();
     try (ScuConnector connector = network.connector(ctx)) {
-      var r = new RetrieveService().get(connector,
+      var r = new RetrieveService(EventSink.NOOP, ctx.stop()).get(connector,
           new RetrieveRequest(node, level, parsed, null, dir, null, sopClasses), ctx.events());
       var view = new RetrieveView("get", level.name(), null, dir.toString(), r.completed(), r.failed(),
           r.warning(), r.remaining(), r.finalStatus(), r.failedSopInstanceUids(), r.storedFiles());

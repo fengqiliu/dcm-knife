@@ -61,7 +61,7 @@ public final class FindCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err());
+    var ctx = parent.context(global);
     return Runner.execute(ctx, NAME, this::run, FindTextView::render);
   }
 
@@ -73,7 +73,7 @@ public final class FindCommand implements Callable<Integer> {
     List<TagPath> returns = returnKeys.stream().map(TagPath::parse).toList();
     var node = network.resolve(ctx, target);
     try (ScuConnector connector = network.connector(ctx)) {
-      var r = new FindService().find(connector,
+      var r = new FindService(ctx.stop()).find(connector,
           new FindRequest(node, level, parsed, returns, model, maxResults));
       var view = new FindView(r.level(), r.sopClassUid(), r.count(), r.truncated(), r.matches(), r.finalStatus());
       CommandResult result = r.error() == null ? CommandResult.success(NAME, view)

@@ -48,7 +48,7 @@ public final class EditCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    var ctx = new CommandContext(global, parent.out(), parent.err());
+    var ctx = parent.context(global);
     return Runner.execute(ctx, NAME, this::run, BatchTextView::render);
   }
 
@@ -56,6 +56,6 @@ public final class EditCommand implements Callable<Integer> {
     Map<TagPath, String> parsedSets = TagValueOptions.parse(sets, "--set");
     List<TagPath> parsedDeletes = deletes.stream().map(TagPath::parse).toList();
     var request = new EditRequest(inputs, parsedSets, parsedDeletes, output, inPlace);
-    return BatchResults.toResult(NAME, new EditService().run(request, ctx.events()));
+    return BatchResults.toResult(NAME, new EditService().run(request, ctx.events(), ctx.stop()));
   }
 }
