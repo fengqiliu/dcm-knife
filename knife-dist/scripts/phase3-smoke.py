@@ -21,6 +21,9 @@ from contextlib import contextmanager
 
 
 
+# Logs carry Chinese text; never crash on a console or pipe whose encoding lacks it (English Windows).
+sys.stdout.reconfigure(errors='backslashreplace')
+
 def folder_prefix(name, fallback):
     """java.exe cannot start from a path the Windows ANSI code page cannot represent (Chinese on English
     Windows); keep the Chinese name where it works and fall back to ASCII elsewhere."""
