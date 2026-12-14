@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "MPPS 上报。create、set 为对应步骤的响应状态，未发出或未收到响应时省略。不含患者姓名和 ID。",
+  "type": "object",
+  "required": ["sopInstanceUid", "performedProcedureStepId", "requestedStatus", "studyInstanceUid", "instances",
+    "series", "duplicates", "skippedDicomdir"],
+  "properties": {
+    "sopInstanceUid": { "$ref": "#/$defs/uid" },
+    "performedProcedureStepId": { "type": "string", "minLength": 1, "maxLength": 16 },
+    "requestedStatus": { "enum": ["IN PROGRESS", "COMPLETED", "DISCONTINUED"] },
+    "studyInstanceUid": { "$ref": "#/$defs/uid" },
+    "accessionNumber": { "type": "string" },
+    "instances": { "type": "integer", "minimum": 1, "maximum": 100000 },
+    "series": { "type": "integer", "minimum": 1 },
+    "duplicates": { "type": "integer", "minimum": 0 },
+    "skippedDicomdir": { "type": "integer", "minimum": 0 },
+    "create": { "$ref": "#/$defs/status" },
+    "set": { "$ref": "#/$defs/status" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "uid": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "status": {
+      "type": "object",
+      "required": ["hex", "category", "messageZh", "hintZh"],
+      "properties": {
+        "hex": { "type": "string", "pattern": "^0x[0-9A-F]{4}$" },
+        "category": { "enum": ["SUCCESS", "PENDING", "CANCEL", "WARNING", "FAILURE"] },
+        "messageZh": { "type": "string", "minLength": 1 },
+        "hintZh": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

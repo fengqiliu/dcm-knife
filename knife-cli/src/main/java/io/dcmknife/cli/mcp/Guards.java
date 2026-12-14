@@ -34,6 +34,7 @@ final class Guards {
       Map.entry("gen", Set.of("output", "template")),
       Map.entry("store", Set.of("paths")),
       Map.entry("commit", Set.of("paths")),
+      Map.entry("mpps", Set.of("paths")),
       Map.entry("get", Set.of("output")),
       Map.entry("scp_store", Set.of("dir")),
       Map.entry("scp_mwl", Set.of("data", "mpps_dir")),
