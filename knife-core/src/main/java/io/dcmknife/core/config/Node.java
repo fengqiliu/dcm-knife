@@ -14,15 +14,31 @@ public record Node(String name, String aet, String host, int port,
     validateAet(aet);
     validateHost(host);
     validatePort(port);
-    tls = tls == null ? new TlsConfig(false) : tls;
+    tls = tls == null ? TlsConfig.OFF : tls;
   }
 
-  public record TlsConfig(boolean enabled) {
-    public TlsConfig {
-      if (enabled) {
-        throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "当前版本不支持 TLS");
-      }
+  /**
+   * DICOM TLS 设置。
+   *
+   * @param enabled 是否用 TLS 连接该节点
+   * @param insecure 是否跳过证书校验（只用于排查，结果中会给出警告）
+   */
+  public record TlsConfig(boolean enabled, boolean insecure) {
+    public static final TlsConfig OFF = new TlsConfig(false, false);
+
+    public TlsConfig(boolean enabled) {
+      this(enabled, false);
     }
+
+    public TlsConfig {
+      insecure = enabled && insecure;
+    }
+  }
+
+  /** 同一节点，打开 TLS；{@code insecure} 为 true 时同时跳过证书校验。已打开的设置不会被关闭。 */
+  public Node withTls(boolean insecure) {
+    return new Node(name, aet, host, port, production, description,
+        new TlsConfig(true, insecure || tls.enabled() && tls.insecure()));
   }
 
   static void validateName(String name) {

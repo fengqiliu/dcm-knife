@@ -12,6 +12,7 @@ dcm-knife 是面向 RIS/PACS 实施工程师的 DICOM 调试工具。可通过�
 - **网络调试**：C-ECHO、C-FIND（Patient/Study/Series/Image 与 Modality Worklist）、C-STORE（批量、可续传）、C-MOVE、C-GET、存储承诺（`commit`）和 MPPS 上报（`mpps`）。
 - **模拟服务端**：Storage SCP（含存储承诺回报和故障模拟）、MWL SCP（JSON/CSV 驱动，接收 MPPS 并与工作列表对照）、Query/Retrieve SCP（基于本地目录的 SQLite 索引）。
 - **协商诊断**：每次关联输出可读的诊断报告，附中文原因和排查建议。
+- **DICOM TLS**：节点加 `--tls`（或命令临时加 `--tls`）即可连接 TLS 端口；信任 JDK 根证书和 `config/tls/ca/` 中的医院 CA，支持客户端证书，诊断列出对方证书。
 - **自动化**：`--format json` 输出单个结果，`--format jsonl` 逐行输出事件和最终结果。用 `capabilities` 查看命令、参数与错误码，用 `schema commit` 查看存储承诺结果格式。
 - **防误操作**：向生产节点发送、请求存储承诺或上报 MPPS 需要单独确认。修改默认写入新目录，原地覆盖自动保留 `.bak`。
 

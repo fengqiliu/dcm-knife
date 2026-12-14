@@ -37,6 +37,17 @@ class JobStoreTest {
   }
 
   @Test
+  void resumedJobKeepsTlsSettings(@TempDir Path t) throws Exception {
+    var tlsNode = new io.dcmknife.core.config.Node("pacs", "PACS", "10.0.0.1", 2762, false, null,
+        new io.dcmknife.core.config.Node.TlsConfig(true, true));
+    try (var store = new JobStore(AppPaths.resolve(t, null))) {
+      Job job = store.create(NodeSummary.of(tlsNode), List.of(t));
+      assertThat(store.load(job.jobId()).node().toNode().tls()).isEqualTo(tlsNode.tls());
+    }
+    assertThat(new NodeSummary("p", "PACS", "h", 104, false).toNode().tls().enabled()).isFalse();
+  }
+
+  @Test
   void toleratesTruncatedLastLine(@TempDir Path t) throws Exception {
     var paths = AppPaths.resolve(t, null);
     try (var store = new JobStore(paths)) {

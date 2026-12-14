@@ -55,6 +55,10 @@ public final class NodeCommand implements Callable<Integer> {
     String description;
     @Option(names = "--force", description = "覆盖同名节点")
     boolean force;
+    @Option(names = "--tls", description = "使用 DICOM TLS 连接该节点")
+    boolean tls;
+    @Option(names = "--tls-insecure", description = "使用 TLS 但不校验对方证书（仅用于排查，隐含 --tls）")
+    boolean tlsInsecure;
 
     @Override
     public Integer call() {
@@ -63,7 +67,8 @@ public final class NodeCommand implements Callable<Integer> {
         if (!target.isAdHoc()) {
           throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "节点地址须使用 AE@主机:端口 格式");
         }
-        var node = new Node(name, target.aet(), target.host(), target.port(), production, description, null);
+        var node = new Node(name, target.aet(), target.host(), target.port(), production, description,
+            new Node.TlsConfig(tls || tlsInsecure, tlsInsecure));
         return CommandResult.success(NAME, new ChangedNode(new NodeStore(ctx.paths()).add(node, force)));
       }, NodeTextView::added);
     }

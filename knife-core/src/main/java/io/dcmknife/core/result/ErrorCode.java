@@ -45,7 +45,13 @@ public enum ErrorCode {
   TOO_MANY_FILES_FOR_JSON(2, "文件太多，不适合一次输出为 JSON", "改用 --format jsonl 逐行输出"),
   COMMIT_REPORT_TIMEOUT(1, "等待存储承诺回报超时，承诺结果未知", "确认 PACS 在原关联回报，或增大 --report-timeout"),
   INVALID_COMMIT_REPORT(1, "存储承诺回报无效，承诺结果未知", "按 Transaction UID 核对 PACS 的回报和请求清单"),
-  COMMIT_FAILED(1, "PACS 未承诺全部实例", "查看失败实例和原因码，核查 PACS 归档记录");
+  COMMIT_FAILED(1, "PACS 未承诺全部实例", "查看失败实例和原因码，核查 PACS 归档记录"),
+  TLS_UNTRUSTED_CERTIFICATE(1, "对方的 TLS 证书不受信任或已过期",
+      "把签发该证书的医院 CA 放入 便携目录/config/tls/ca/（PEM 或 DER）；排查时可临时加 --tls-insecure"),
+  TLS_CLIENT_CERT_REQUIRED(1, "对方要求客户端证书，本机没有提供或对方不认可",
+      "把本机证书和私钥放到 便携目录/config/tls/client.p12，密码用环境变量 DCMKNIFE_TLS_PASSWORD 提供，并请对方信任该证书"),
+  TLS_HANDSHAKE_FAILED(1, "TLS 握手失败",
+      "确认对方端口开启了 DICOM TLS 并支持 TLS 1.2 或 1.3；对方是明文端口时不要用 TLS");
 
   private final int exitCode;
   private final String message;

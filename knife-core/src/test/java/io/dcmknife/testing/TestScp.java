@@ -3,6 +3,7 @@ package io.dcmknife.testing;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.ServerSocket;
+import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -73,6 +74,29 @@ public final class TestScp implements AutoCloseable {
       throw new IllegalStateException(e);
     }
     return scp;
+  }
+
+  /**
+   * 启动只接受 TLS 的 SCP，接受任意 SOP 类并提供 C-ECHO。
+   *
+   * @param serverP12 服务端证书（PKCS#12，密码 {@link TestTls#PASSWORD}）
+   * @param trusted 校验客户端证书时信任的证书；为 null 时不要求客户端证书
+   */
+  public static TestScp startTls(String aet, Path serverP12, java.security.cert.X509Certificate trusted) {
+    var scp = new TestScp(aet, new TransferCapability(null, "*", TransferCapability.Role.SCP, "*"));
+    try {
+      scp.device.setKeyManager(TestTls.keyManager(serverP12));
+      scp.device.setTrustManager(TestTls.trustManager(trusted));
+      scp.conn.setTlsCipherSuites(javax.net.ssl.SSLContext.getDefault().getDefaultSSLParameters().getCipherSuites());
+      scp.conn.setTlsProtocols("TLSv1.3", "TLSv1.2");
+      scp.conn.setTlsNeedClientAuth(trusted != null);
+      scp.device.bindConnections();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException(e);
+    }
+    return scp.withEcho();
   }
 
   public TestScp withEcho() {

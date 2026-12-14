@@ -19,12 +19,31 @@ public record AssociationReport(
     Outcome outcome,
     KnifeError error,
     Timings timings,
-    List<String> pduLog) {
+    List<String> pduLog,
+    TlsInfo tls) {
 
   public AssociationReport {
     presentationContexts = presentationContexts == null ? List.of() : List.copyOf(presentationContexts);
     pduLog = pduLog == null ? List.of() : List.copyOf(pduLog);
   }
+
+  /** 明文关联的报告。 */
+  public AssociationReport(String id, Direction direction, Instant startedAt, Endpoint local, Endpoint remote,
+      Integer proposedMaxPdu, Integer acceptedMaxPdu, String remoteImplClassUid, String remoteImplVersionName,
+      List<PcRow> presentationContexts, Outcome outcome, KnifeError error, Timings timings, List<String> pduLog) {
+    this(id, direction, startedAt, local, remote, proposedMaxPdu, acceptedMaxPdu, remoteImplClassUid,
+        remoteImplVersionName, presentationContexts, outcome, error, timings, pduLog, null);
+  }
+
+  /**
+   * TLS 连接的信息；明文关联为 null。握手失败时 {@code protocol}、{@code cipherSuite} 为 null，对方出示过证书时仍记录。
+   *
+   * @param peerSubject 对方证书的主题，没有收到证书时为 null
+   * @param peerNotAfter 对方证书的有效期止（ISO-8601）
+   * @param insecure 是否跳过了证书校验
+   */
+  public record TlsInfo(String protocol, String cipherSuite, String peerSubject, String peerIssuer,
+      String peerNotAfter, boolean insecure) {}
 
   public enum Direction {
     OUTBOUND,

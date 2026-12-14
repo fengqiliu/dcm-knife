@@ -44,6 +44,9 @@ public final class ErrorClassifier {
       return ErrorCode.ASSOC_ABORTED.toError(abortSource(abort.getSource()) + "，原因："
           + abortReason(abort.getReason()));
     }
+    if (t instanceof javax.net.ssl.SSLException) {
+      return tls(t, msg, lower);
+    }
     if (t instanceof ConnectException) {
       return ErrorCode.CONNECTION_REFUSED.toError(msg);
     }
@@ -62,12 +65,25 @@ public final class ErrorClassifier {
     if (t instanceof SocketTimeoutException) {
       return ErrorCode.CONNECT_TIMEOUT.toError(msg);
     }
-    if (t instanceof EOFException
-        || t instanceof SocketException && (lower.contains("connection reset")
-            || lower.contains("broken pipe") || lower.contains("socket closed"))) {
+    // 其余 SocketException（连接被重置、中止等）的消息随系统语言变化，不按文字区分。
+    if (t instanceof EOFException || t instanceof SocketException) {
       return ErrorCode.PEER_CLOSED.toError(msg.isEmpty() ? t.getClass().getSimpleName() : msg);
     }
     return null;
+  }
+
+  /** TLS 握手或加密层的失败：本机不信任对方证书、对方不认本机证书，或其他握手失败。 */
+  private static KnifeError tls(Throwable t, String msg, String lower) {
+    for (Throwable c = t.getCause(); c != null; c = c.getCause()) {
+      if (c instanceof java.security.cert.CertificateException) {
+        return ErrorCode.TLS_UNTRUSTED_CERTIFICATE.toError(c.getMessage());
+      }
+    }
+    if (lower.contains("certificate_required") || lower.contains("bad_certificate")
+        || lower.contains("certificate_unknown") || lower.contains("unknown_ca")) {
+      return ErrorCode.TLS_CLIENT_CERT_REQUIRED.toError(msg);
+    }
+    return ErrorCode.TLS_HANDSHAKE_FAILED.toError(msg.isEmpty() ? t.getClass().getSimpleName() : msg);
   }
 
   static String abortSource(int source) {

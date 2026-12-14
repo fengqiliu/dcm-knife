@@ -42,6 +42,10 @@ function download(full) {
       <p>本机 {{ endpoint(report.local) }}　对端 {{ endpoint(report.remote) }}</p>
       <p>最大 PDU（提议 / 接受） {{ report.proposedMaxPdu ?? '—' }} / {{ report.acceptedMaxPdu ?? '—' }} 字节</p>
       <p>对端实现 {{ report.remoteImplClassUid || '—' }} · {{ report.remoteImplVersionName || '—' }}</p>
+      <template v-if="report.tls">
+        <p>TLS {{ report.tls.protocol || '握手未完成' }} <span v-if="report.tls.cipherSuite" class="mono">{{ report.tls.cipherSuite }}</span><strong v-if="report.tls.insecure" style="color: #962b33">　已跳过证书校验</strong></p>
+        <p v-if="report.tls.peerSubject">对方证书 <span class="mono">{{ report.tls.peerSubject }}</span>　签发者 <span class="mono">{{ report.tls.peerIssuer }}</span>　有效期至 {{ report.tls.peerNotAfter }}</p>
+      </template>
       <div class="times">
         <div v-for="(label, field) in stages" :key="field">
           {{ label }} <strong>{{ report.timings[field] == null ? '—' : report.timings[field] + ' ms' }}</strong>

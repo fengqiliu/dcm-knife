@@ -23,8 +23,8 @@
         "description": { "type": "string" },
         "tls": {
           "type": "object",
-          "required": ["enabled"],
-          "properties": { "enabled": { "const": false } },
+          "required": ["enabled", "insecure"],
+          "properties": { "enabled": { "type": "boolean" }, "insecure": { "type": "boolean" } },
           "additionalProperties": false
         }
       },

@@ -37,7 +37,9 @@ async function refresh() {
 
 function edit(node) {
   editing.value = Boolean(node)
-  form.value = node ? { ...node } : { name: '', aet: '', host: '', port: 104, description: '', production: false }
+  form.value = node
+    ? { ...node, tls: { enabled: false, insecure: false, ...node.tls } }
+    : { name: '', aet: '', host: '', port: 104, description: '', production: false, tls: { enabled: false, insecure: false } }
   panelProblem.value = ''
   notice.value = ''
   panel.value = 'edit'
@@ -116,7 +118,8 @@ onMounted(refresh)
                 <td><strong>{{ node.name }}</strong><small v-if="node.description">{{ node.description }}</small></td>
                 <td class="mono">{{ node.aet }}</td>
                 <td class="mono">{{ node.host }}:{{ node.port }}</td>
-                <td><span class="tag" :class="{ production: node.production }">{{ node.production ? '生产' : '测试' }}</span></td>
+                <td><span class="tag" :class="{ production: node.production }">{{ node.production ? '生产' : '测试' }}</span>
+                  <span v-if="node.tls?.enabled" class="tag" :title="node.tls.insecure ? '不校验对方证书' : '校验对方证书'">{{ node.tls.insecure ? 'TLS 不校验' : 'TLS' }}</span></td>
                 <td><div class="actions">
                   <button type="button" :disabled="busy" @click="echo(node)">Echo</button>
                   <button type="button" :disabled="busy" @click="edit(node)">编辑</button>
@@ -150,6 +153,9 @@ onMounted(refresh)
           </div>
           <label>说明<textarea v-model="form.description" rows="2" :disabled="busy"></textarea></label>
           <label class="check"><input v-model="form.production" type="checkbox" :disabled="busy"> 标记为生产节点</label>
+          <label class="check"><input v-model="form.tls.enabled" type="checkbox" :disabled="busy" @change="form.tls.enabled || (form.tls.insecure = false)"> 使用 DICOM TLS</label>
+          <label v-if="form.tls.enabled" class="check"><input v-model="form.tls.insecure" type="checkbox" :disabled="busy"> 不校验对方证书（仅用于排查）</label>
+          <p v-if="form.tls.enabled" class="muted">信任 JDK 根证书和便携目录 config/tls/ca/ 中的证书；对方要求客户端证书时放置 config/tls/client.p12。</p>
           <button class="primary" :disabled="busy">保存节点</button>
         </form>
         <div v-else-if="panel === 'delete'" class="panel-body">
@@ -167,6 +173,11 @@ onMounted(refresh)
             </p>
             <p v-if="diagnosis.error?.hint">{{ diagnosis.error.hint }}</p>
             <p v-if="diagnosis.report">关联耗时 {{ diagnosis.report.timings.totalMs }} ms</p>
+            <template v-if="diagnosis.report?.tls">
+              <p>TLS {{ diagnosis.report.tls.protocol || '握手未完成' }} <span v-if="diagnosis.report.tls.cipherSuite" class="mono">{{ diagnosis.report.tls.cipherSuite }}</span></p>
+              <p v-if="diagnosis.report.tls.insecure" class="feedback warning">已跳过证书校验，无法确认对方身份。</p>
+              <p v-if="diagnosis.report.tls.peerSubject" class="mono">对方证书 {{ diagnosis.report.tls.peerSubject }}<br>签发者 {{ diagnosis.report.tls.peerIssuer }}<br>有效期至 {{ diagnosis.report.tls.peerNotAfter }}</p>
+            </template>
             <ul v-if="diagnosis.report?.presentationContexts.length" class="contexts">
               <li v-for="pc in diagnosis.report.presentationContexts" :key="pc.pcid">
                 <strong>{{ pc.abstractSyntaxName }}</strong><small>{{ pc.explanationZh }}</small>
