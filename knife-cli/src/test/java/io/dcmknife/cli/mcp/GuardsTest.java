@@ -58,6 +58,22 @@ class GuardsTest {
   }
 
   @Test
+  void commitChecksPathsAndProductionBeforeSending() throws Exception {
+    Path file = TestDicom.ct().write(outside.resolve("a.dcm"));
+    String node = "RECV@127.0.0.1:" + io.dcmknife.testing.TestScp.freePort();
+    var args = M.createObjectNode().put("node", node);
+    args.putArray("paths").add(file.toString());
+    var denied = tools.call("commit", args, ctx());
+    assertInvalid(denied);
+    assertThat(denied.structured().at("/error/message").asText()).contains("允许");
+    assertThat(cli.run("node", "add", "prod", node, "--production").exitCode()).isZero();
+    args.putArray("paths").add(TestDicom.ct().write(home.resolve("data/a.dcm")).toString());
+    var result = tools.call("commit", args, ctx());
+    assertThat(result.structured().at("/error/code").asText()).isEqualTo("CONFIRMATION_REQUIRED");
+    assertInvalid(tools.call("commit", args.put("confirm_production", "prod"), ctx()));
+  }
+
+  @Test
   void defaultRootIsHomeData() throws Exception {
     Path inside = TestDicom.ct().write(home.resolve("data/a.dcm"));
     assertThat(call("dump", "{\"paths\":[\"" + j(inside) + "\"]}").isError()).isFalse();
@@ -284,6 +300,25 @@ class GuardsTest {
     return tools.call("store", M.readTree("{\"node\":\"RECV@127.0.0.1:" + port + "\",\"paths\":[\""
         + j(home.resolve("data/in")) + "\"]}"),
         new CallContext(new StopSignal(), CallContext.Progress.NONE, elicitation));
+  }
+
+  @Test
+  void productionCommitRequiresItsOwnConfirmationAfterStore() throws Exception {
+    var scp = receiver();
+    try {
+      var ask = new Answering("{\"action\":\"accept\",\"content\":{\"confirm\":true}}");
+      assertThat(storeToProduction(ask, scp.port()).isError()).isFalse();
+      var args = M.createObjectNode().put("node", "prod");
+      args.putArray("paths").add(home.resolve("data/in").toString());
+      var result = tools.call("commit", args, new CallContext(new StopSignal(), CallContext.Progress.NONE, ask));
+      assertThat(result.isError()).as(result.structured().toString()).isFalse();
+      assertThat(result.structured().at("/result/report/succeeded").asInt()).isOne();
+      assertThat(ask.messages).hasSize(2);
+      assertThat(ask.messages.getLast()).contains("commit", "prod");
+      assertThat(received()).isOne();
+    } finally {
+      scp.stop();
+    }
   }
 
   @Test

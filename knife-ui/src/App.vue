@@ -68,6 +68,7 @@ const pages = [
   { hash: '#/nodes', title: '节点管理', component: NodesPage },
   { hash: '#/files', title: '文件检查', component: FilesPage },
   { hash: '#/send', title: '发送', component: SendPage },
+  { hash: '#/commit', title: '存储承诺', component: SendPage, props: { commit: true } },
   { hash: '#/query', title: '查询与获取', component: QueryPage },
   { hash: '#/batch', title: '批处理', component: BatchPage },
   { hash: '#/scp', title: '模拟服务', component: ScpPage },
@@ -96,7 +97,7 @@ watchEffect(() => { document.title = current.value.title + ' · dcmknife' })
     <span v-else-if="mode" class="local"><i></i> 本机模式</span>
     <button v-if="mode?.remote && mode.authenticated" @click="logout">退出登录</button>
   </header>
-  <component v-if="mode?.authenticated" :is="current.component" />
+  <component v-if="mode?.authenticated" :is="current.component" v-bind="current.props" />
   <main v-else class="login">
     <form v-if="mode" class="sheet" @submit.prevent="login">
       <h2>登录远程调试界面</h2>

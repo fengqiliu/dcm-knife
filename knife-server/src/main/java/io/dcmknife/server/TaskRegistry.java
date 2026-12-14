@@ -6,6 +6,7 @@ import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeError;
 import io.dcmknife.core.result.KnifeException;
+import io.dcmknife.core.stgcmt.CommitClient;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -172,7 +173,8 @@ final class TaskRegistry implements AutoCloseable {
         if (value instanceof FailedResult failed) {
           finish("FAILED", failed.result(), failed.error());
         } else {
-          boolean stopped = stop.stopped() && (transfer == null || progressDone < total
+          boolean stopped = stop.stopped() && !(value instanceof CommitClient.Result)
+              && (transfer == null || progressDone < total
               || transfer.hasUnfinished());
           finish(stopped ? "STOPPED" : "SUCCEEDED", value, null);
         }
@@ -184,6 +186,14 @@ final class TaskRegistry implements AutoCloseable {
     }
 
     synchronized void finish(String state, Object result, KnifeError error) {
+      if (error != null && ErrorCode.STOPPED.name().equals(error.code())) state = "STOPPED";
+      if (result instanceof CommitClient.Result commit) {
+        total = commit.requested();
+        if (commit.report() != null) {
+          progressDone = total;
+          progressFailed = commit.report().failed();
+        }
+      }
       this.state = state;
       this.result = result;
       this.error = error;
@@ -201,6 +211,11 @@ final class TaskRegistry implements AutoCloseable {
       if (transfer != null) transfer.accept(e);
       Map<String, Object> data = e.data();
       switch (e.event()) {
+        case "commit_accepted" -> {
+          var accepted = (CommitClient.Result) data.get("result");
+          result = accepted;
+          total = accepted.requested();
+        }
         case "progress" -> {
           progressDone = Math.max(progressDone, intOf(data.get("done")));
           progressFailed = Math.max(progressFailed, intOf(data.get("failed")));

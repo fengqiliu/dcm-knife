@@ -20,6 +20,7 @@ function failure(status, result) {
   const error = new Error(result?.message || fallback)
   error.hint = result?.hint
   error.code = result?.code
+  error.confirmationNode = result?.confirmationNode
   return error
 }
 

@@ -18,21 +18,18 @@ public final class ProductionGuard {
     check(target, List.of(), confirmProduction);
   }
 
+  /** 界面确认框与实际校验使用相同的节点匹配规则。 */
+  public static Optional<Node> productionNode(Node target, List<Node> nodes) {
+    return target.production() ? Optional.of(target)
+        : nodes.stream().filter(Node::production).filter(n -> sameAddress(n, target)).findFirst();
+  }
+
   public static void check(Node target, List<Node> nodes, String confirmProduction) {
-    Node production;
-    String reason;
-    if (target.production()) {
-      production = target;
-      reason = "";
-    } else {
-      Optional<Node> same = nodes.stream().filter(Node::production).filter(n -> sameAddress(n, target)).findFirst();
-      if (same.isEmpty()) {
-        return;
-      }
-      production = same.get();
-      reason = "目标地址 " + target.host().strip() + ":" + target.port() + " 与生产节点 " + production.name()
-          + " 相同，按生产节点处理；";
-    }
+    var match = productionNode(target, nodes);
+    if (match.isEmpty()) return;
+    Node production = match.get();
+    String reason = target.production() ? "" : "目标地址 " + target.host().strip() + ":" + target.port()
+        + " 与生产节点 " + production.name() + " 相同，按生产节点处理；";
     String confirmation = "--confirm-production " + production.name();
     if (confirmProduction == null) {
       throw new KnifeException(ErrorCode.CONFIRMATION_REQUIRED, reason + "请提供 " + confirmation);

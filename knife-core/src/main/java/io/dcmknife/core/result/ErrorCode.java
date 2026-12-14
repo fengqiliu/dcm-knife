@@ -42,7 +42,10 @@ public enum ErrorCode {
   STOPPED(1, "已按要求停止", "发送任务可用任务号继续；批处理可对未处理的文件重新运行"),
   JOB_BUSY(2, "该发送任务正在继续发送中", "等它结束，或先停止正在运行的那个任务"),
   TASK_NOT_FOUND(2, "任务不存在", "任务只保存在本次界面运行期间，请刷新任务列表"),
-  TOO_MANY_FILES_FOR_JSON(2, "文件太多，不适合一次输出为 JSON", "改用 --format jsonl 逐行输出");
+  TOO_MANY_FILES_FOR_JSON(2, "文件太多，不适合一次输出为 JSON", "改用 --format jsonl 逐行输出"),
+  COMMIT_REPORT_TIMEOUT(1, "等待存储承诺回报超时，承诺结果未知", "确认 PACS 在原关联回报，或增大 --report-timeout"),
+  INVALID_COMMIT_REPORT(1, "存储承诺回报无效，承诺结果未知", "按 Transaction UID 核对 PACS 的回报和请求清单"),
+  COMMIT_FAILED(1, "PACS 未承诺全部实例", "查看失败实例和原因码，核查 PACS 归档记录");
 
   private final int exitCode;
   private final String message;

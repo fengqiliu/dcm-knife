@@ -9,6 +9,7 @@ import io.dcmknife.core.config.Node;
 import io.dcmknife.core.config.NodeStore;
 import io.dcmknife.core.scp.StorageScp;
 import io.dcmknife.core.scp.StorageScpOptions;
+import io.dcmknife.core.stgcmt.CommitOptions;
 import io.dcmknife.testing.TestDicom;
 import io.dcmknife.testing.TestFinder;
 import java.net.URI;
@@ -80,6 +81,99 @@ class TaskApiTest {
     assertThat(done.path("recent").size()).isEqualTo(3);
     assertThat(done.path("associations").size()).isGreaterThanOrEqualTo(1);
     assertThat(received()).isEqualTo(3);
+  }
+
+  @Test
+  void commitReportsOnlyArchivedInstancesAndPreservesFailureDetails() throws Exception {
+    Path dir = cts("commit", 2);
+    String first = dir.resolve("000.dcm").toString();
+    var one = Map.of("node", "生产PACS", "inputs", List.of(first), "confirmProduction", "生产PACS");
+    assertThat(await(json(post("/api/tasks/store", one)).path("id").asText()).path("state").asText())
+        .isEqualTo("SUCCEEDED");
+    var response = post("/api/tasks/commit", one);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(202);
+    var ok = await(json(response).path("id").asText());
+    assertThat(ok.path("kind").asText()).isEqualTo("commit");
+    assertThat(ok.path("state").asText()).as(ok.toString()).isEqualTo("SUCCEEDED");
+    assertThat(ok.at("/result/report/succeeded").asInt()).isOne();
+    assertThat(ok.at("/result/actionStatus").asText()).isEqualTo("0x0000");
+    assertThat(ok.at("/result/transactionUid").asText()).isNotBlank();
+    assertThat(ok.at("/associations/0/outcome").asText()).isEqualTo("ESTABLISHED");
+    var mixed = post("/api/tasks/commit", Map.of("node", "测试PACS", "inputs", List.of(dir.toString(), first),
+        "confirmProduction", "生产PACS", "reportTimeout", 10));
+    var done = await(json(mixed).path("id").asText());
+    assertThat(done.path("state").asText()).isEqualTo("FAILED");
+    assertThat(done.at("/error/code").asText()).isEqualTo("COMMIT_FAILED");
+    assertThat(done.at("/result/duplicates").asInt()).isOne();
+    assertThat(done.at("/result/report/failures/0/reason").asInt()).isEqualTo(0x0112);
+    assertThat(done.path("total").asInt()).isEqualTo(2);
+    assertThat(done.path("done").asInt()).isEqualTo(2);
+    assertThat(done.path("failed").asInt()).isOne();
+    assertThat(received()).isOne();
+  }
+
+  @Test
+  void commitChecksAliasConfirmationTimeoutAndInputsBeforeScheduling() throws Exception {
+    String dir = cts("guard", 1).toString();
+    var body = new HashMap<String, Object>();
+    body.put("inputs", List.of(dir));
+    for (String name : List.of("生产PACS", "测试PACS")) {
+      body.put("node", name);
+      var blocked = post("/api/tasks/commit", body);
+      assertThat(blocked.statusCode()).isEqualTo(409);
+      assertThat(json(blocked).path("code").asText()).isEqualTo("CONFIRMATION_REQUIRED");
+      assertThat(json(blocked).path("confirmationNode").asText()).isEqualTo("生产PACS");
+    }
+    body.put("confirmProduction", "测试PACS");
+    assertThat(json(post("/api/tasks/commit", body)).path("code").asText())
+        .isEqualTo("PRODUCTION_CONFIRMATION_MISMATCH");
+    body.put("confirmProduction", "生产PACS");
+    for (int timeout : List.of(0, 86401)) {
+      body.put("reportTimeout", timeout);
+      assertThat(post("/api/tasks/commit", body).statusCode()).isEqualTo(400);
+    }
+    body.remove("reportTimeout");
+    body.put("inputs", List.of());
+    assertThat(post("/api/tasks/commit", body).statusCode()).isEqualTo(400);
+    body.put("inputs", List.of(data.resolve("missing").toString()));
+    assertThat(post("/api/tasks/commit", body).statusCode()).isEqualTo(404);
+    assertThat(json(get("/api/tasks")).size()).isZero();
+  }
+
+  @Test
+  void commitWaitingForReportCanBeStoppedOrTimeOut() throws Exception {
+    var delayed = new CommitOptions(true, CommitOptions.ReplyMode.SAME, null, null, null, Duration.ofSeconds(3));
+    var peer = new StorageScp(new StorageScpOptions("DELAY", "127.0.0.1", 0, data.resolve("delayed"),
+        null, null, null, null, delayed), event -> {}, null);
+    peer.start();
+    try {
+      nodes.add(new Node("slow", "DELAY", "127.0.0.1", peer.port(), false, null, null), false);
+      var inputs = List.of(cts("slow", 1).toString());
+      var started = post("/api/tasks/commit", Map.of("node", "slow", "inputs", inputs));
+      assertThat(started.statusCode()).as(started.body()).isEqualTo(202);
+      String id = json(started).path("id").asText();
+      JsonNode waiting = json(started);
+      for (int i = 0; i < 100 && !waiting.has("result"); i++) {
+        Thread.sleep(30);
+        waiting = json(get("/api/tasks/" + id));
+      }
+      assertThat(waiting.at("/result/actionStatus").asText()).isEqualTo("0x0000");
+      assertThat(waiting.path("state").asText()).isEqualTo("RUNNING");
+      assertThat(waiting.path("done").asInt()).isZero();
+      post("/api/tasks/" + id + "/stop", Map.of());
+      var stopped = await(id);
+      assertThat(stopped.path("state").asText()).isEqualTo("STOPPED");
+      assertThat(stopped.at("/result/transactionUid")).isEqualTo(waiting.at("/result/transactionUid"));
+      assertThat(stopped.at("/result/report").isMissingNode()).isTrue();
+      var timed = post("/api/tasks/commit", Map.of("node", "slow", "inputs", inputs, "reportTimeout", 1));
+      var failed = await(json(timed).path("id").asText());
+      assertThat(failed.path("state").asText()).isEqualTo("FAILED");
+      assertThat(failed.at("/error/code").asText()).isEqualTo("COMMIT_REPORT_TIMEOUT");
+      assertThat(failed.at("/result/report").isMissingNode()).isTrue();
+      assertThat(failed.path("done").asInt()).isZero();
+    } finally {
+      peer.stop();
+    }
   }
 
   @Test
