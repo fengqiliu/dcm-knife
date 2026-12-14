@@ -69,7 +69,8 @@ class AllCommandsContractTest {
     echo = TestScp.start("ECHOSCP").withEcho();
     Path worklist = t.resolve("worklist.json");
     WorklistSource.writeSample(worklist);
-    mwl = new MwlScp(new MwlScpOptions("MWLSCP", "127.0.0.1", 0, worklist, Set.of()), e -> { }, null);
+    mwl = new MwlScp(new MwlScpOptions("MWLSCP", "127.0.0.1", 0, worklist, Set.of(), true, t.resolve("mpps")),
+        e -> { }, null);
     mwl.start();
     recv = receiver("RECV", t.resolve("recv"), null);
     Path archived = TestDicom.ct().write(t.resolve("archived.dcm"));
@@ -212,6 +213,12 @@ class AllCommandsContractTest {
         a("commit", "RECV@127.0.0.1:" + recv.port(), archived, "--format", "json"), null, 0));
     l.add(new Invocation("commit missing", "commit",
         a("commit", "REJECT@127.0.0.1:" + rejecting.port(), archived, "--format", "json"), null, 1));
+    l.add(new Invocation("mpps completed", "mpps",
+        a("mpps", "MWLSCP@127.0.0.1:" + mwl.port(), archived, "--format", "json"), null, 0));
+    l.add(new Invocation("mpps unsupported", "mpps",
+        a("mpps", "ECHOSCP@127.0.0.1:" + echo.port(), archived, "--format", "json"), null, 1));
+    l.add(new Invocation("mpps bad status", "mpps",
+        a("mpps", "MWLSCP@127.0.0.1:" + mwl.port(), archived, "--status", "done", "--format", "json"), null, 2));
 
     l.add(new Invocation("find mwl ok", "find", a("find", mwlNode, "--level", "MWL", "--format", "json"), null, 0));
     l.add(new Invocation("find unsupported sop class", "find",

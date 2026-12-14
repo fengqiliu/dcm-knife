@@ -12,6 +12,7 @@ import io.dcmknife.cli.commands.GenCommand;
 import io.dcmknife.cli.commands.GetCommand;
 import io.dcmknife.cli.commands.McpCommand;
 import io.dcmknife.cli.commands.MoveCommand;
+import io.dcmknife.cli.commands.MppsCommand;
 import io.dcmknife.cli.commands.NodeCommand;
 import io.dcmknife.cli.commands.SchemaCommand;
 import io.dcmknife.cli.commands.ScpCommand;
@@ -32,7 +33,7 @@ import picocli.CommandLine.Spec;
     description = "DICOM 对接调试工具",
     subcommands = {VersionCommand.class, NodeCommand.class, DumpCommand.class,
         CharsetCommand.class, EditCommand.class, AnonCommand.class, GenCommand.class,
-        EchoCommand.class, ScpCommand.class, StoreCommand.class, CommitCommand.class,
+        EchoCommand.class, ScpCommand.class, StoreCommand.class, CommitCommand.class, MppsCommand.class,
         FindCommand.class, MoveCommand.class, GetCommand.class,
         CapabilitiesCommand.class, SchemaCommand.class, UiCommand.class, McpCommand.class})
 public final class KnifeCommand implements Callable<Integer> {

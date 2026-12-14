@@ -16,6 +16,7 @@ import io.dcmknife.core.edit.EditRequest;
 import io.dcmknife.core.edit.EditService;
 import io.dcmknife.core.event.KnifeEvent;
 import io.dcmknife.core.gen.Generator;
+import io.dcmknife.core.mpps.MppsClient;
 import io.dcmknife.core.net.ScuConnector;
 import io.dcmknife.core.net.Timeouts;
 import io.dcmknife.core.result.ErrorCode;
@@ -60,6 +61,8 @@ final class TaskApi {
 
   record CommitBody(String node, List<String> inputs, Integer reportTimeout, String confirmProduction) {}
 
+  record MppsBody(String node, List<String> inputs, String status, String confirmProduction) {}
+
   record EditBody(List<String> inputs, Map<String, String> sets, List<String> deletes, String outputDir,
       boolean inPlace) {}
 
@@ -89,6 +92,7 @@ final class TaskApi {
     cfg.routes.post(TASKS + "/{id}/stop", ctx -> ctx.json(tasks.stop(ctx.pathParam("id"))));
     cfg.routes.post(TASKS + "/store", ctx -> ctx.status(202).json(store(UiServer.body(ctx, StoreBody.class))));
     cfg.routes.post(TASKS + "/commit", this::commit);
+    cfg.routes.post(TASKS + "/mpps", this::mpps);
     cfg.routes.post(TASKS + "/edit", ctx -> ctx.status(202).json(edit(UiServer.body(ctx, EditBody.class))));
     cfg.routes.post(TASKS + "/anon", ctx -> ctx.status(202).json(anon(UiServer.body(ctx, AnonBody.class))));
     cfg.routes.post(TASKS + "/charset-fix",
@@ -103,18 +107,8 @@ final class TaskApi {
     }
     var inputs = existing(body.inputs());
     String name = required(body.node(), "目标节点");
-    var saved = nodes.list();
-    var node = saved.stream().filter(n -> name.equals(n.name())).findFirst()
-        .orElseThrow(() -> new KnifeException(ErrorCode.NODE_NOT_FOUND, name));
-    var production = ProductionGuard.productionNode(node, saved);
-    if (production.isPresent() && body.confirmProduction() == null) {
-      String expected = production.get().name();
-      ctx.status(409).json(Map.of("code", ErrorCode.CONFIRMATION_REQUIRED.name(),
-          "message", "请求存储承诺需要确认生产节点", "hint", "请输入生产节点名 " + expected,
-          "confirmationNode", expected));
-      return;
-    }
-    ProductionGuard.check(node, saved, body.confirmProduction());
+    Node node = confirmedNode(ctx, name, body.confirmProduction(), "请求存储承诺需要确认生产节点");
+    if (node == null) return;
     String localAet = settings.load().localAet();
     ctx.status(202).json(tasks.start("commit", "存储承诺 → " + name, (events, stop) -> {
       try (var connector = new ScuConnector(localAet, Timeouts.defaults(), false, reports)) {
@@ -124,6 +118,43 @@ final class TaskApi {
         return error == null ? response.result() : new TaskRegistry.FailedResult(response.result(), error);
       }
     }));
+  }
+
+  private void mpps(Context ctx) {
+    var body = UiServer.body(ctx, MppsBody.class);
+    String status = MppsClient.parseStatus(body.status() == null ? MppsClient.COMPLETED : body.status());
+    var inputs = existing(body.inputs());
+    String name = required(body.node(), "目标节点");
+    Node node = confirmedNode(ctx, name, body.confirmProduction(), "上报 MPPS 需要确认生产节点");
+    if (node == null) return;
+    String localAet = settings.load().localAet();
+    ctx.status(202).json(tasks.start("mpps", "MPPS " + status + " → " + name, (events, stop) -> {
+      try (var connector = new ScuConnector(localAet, Timeouts.defaults(), false, reports)) {
+        var response = MppsClient.report(connector, node, inputs, status, stop);
+        events.emit(KnifeEvent.of("association", Map.of("report", response.diagnosis())));
+        var error = response.diagnosis().error();
+        return error == null ? response.result() : new TaskRegistry.FailedResult(response.result(), error);
+      }
+    }));
+  }
+
+  /**
+   * 已保存的目标节点。目标或同地址节点为生产节点且尚未确认时，返回 HTTP 409 和 {@code confirmationNode} 并返回 null；
+   * 已确认时按命令行相同的规则核对节点名。
+   */
+  private Node confirmedNode(Context ctx, String name, String confirmProduction, String message) {
+    var saved = nodes.list();
+    var node = saved.stream().filter(n -> name.equals(n.name())).findFirst()
+        .orElseThrow(() -> new KnifeException(ErrorCode.NODE_NOT_FOUND, name));
+    var production = ProductionGuard.productionNode(node, saved);
+    if (production.isPresent() && confirmProduction == null) {
+      String expected = production.get().name();
+      ctx.status(409).json(Map.of("code", ErrorCode.CONFIRMATION_REQUIRED.name(),
+          "message", message, "hint", "请输入生产节点名 " + expected, "confirmationNode", expected));
+      return null;
+    }
+    ProductionGuard.check(node, saved, confirmProduction);
+    return node;
   }
 
   private TaskSnapshot store(StoreBody body) {

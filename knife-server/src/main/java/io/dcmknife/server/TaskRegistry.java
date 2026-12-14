@@ -6,6 +6,7 @@ import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeError;
 import io.dcmknife.core.result.KnifeException;
+import io.dcmknife.core.mpps.MppsClient;
 import io.dcmknife.core.stgcmt.CommitClient;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -173,7 +174,8 @@ final class TaskRegistry implements AutoCloseable {
         if (value instanceof FailedResult failed) {
           finish("FAILED", failed.result(), failed.error());
         } else {
-          boolean stopped = stop.stopped() && !(value instanceof CommitClient.Result)
+          boolean stopped = stop.stopped()
+              && !(value instanceof CommitClient.Result || value instanceof MppsClient.Result)
               && (transfer == null || progressDone < total
               || transfer.hasUnfinished());
           finish(stopped ? "STOPPED" : "SUCCEEDED", value, null);

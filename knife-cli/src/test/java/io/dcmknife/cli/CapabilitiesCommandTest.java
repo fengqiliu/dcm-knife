@@ -50,7 +50,7 @@ class CapabilitiesCommandTest {
     ContractAssertions.assertValid("capabilities", j);
     assertThat(names(j.at("/result/commands")))
         .contains("version", "node", "dump", "charset", "edit", "anon", "gen", "echo", "find", "store", "move", "get",
-            "commit", "scp", "capabilities", "schema");
+            "commit", "mpps", "scp", "capabilities", "schema");
     assertThat(codes(j.at("/result/errorCodes")))
         .containsExactlyInAnyOrderElementsOf(Arrays.stream(ErrorCode.values()).map(Enum::name).toList());
     assertThat(codes(j.at("/result/warningCodes")))

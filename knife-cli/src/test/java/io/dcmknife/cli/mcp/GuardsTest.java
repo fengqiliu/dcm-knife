@@ -74,6 +74,22 @@ class GuardsTest {
   }
 
   @Test
+  void mppsChecksPathsAndProductionBeforeSending() throws Exception {
+    Path file = TestDicom.ct().write(outside.resolve("a.dcm"));
+    String node = "RIS@127.0.0.1:" + io.dcmknife.testing.TestScp.freePort();
+    var args = M.createObjectNode().put("node", node);
+    args.putArray("paths").add(file.toString());
+    var denied = tools.call("mpps", args, ctx());
+    assertInvalid(denied);
+    assertThat(denied.structured().at("/error/message").asText()).contains("允许");
+    assertThat(cli.run("node", "add", "prod", node, "--production").exitCode()).isZero();
+    args.putArray("paths").add(TestDicom.ct().write(home.resolve("data/a.dcm")).toString());
+    var result = tools.call("mpps", args, ctx());
+    assertThat(result.structured().at("/error/code").asText()).isEqualTo("CONFIRMATION_REQUIRED");
+    assertInvalid(tools.call("mpps", args.put("confirm_production", "prod"), ctx()));
+  }
+
+  @Test
   void defaultRootIsHomeData() throws Exception {
     Path inside = TestDicom.ct().write(home.resolve("data/a.dcm"));
     assertThat(call("dump", "{\"paths\":[\"" + j(inside) + "\"]}").isError()).isFalse();

@@ -56,6 +56,7 @@ class RemoteUiTest {
       assertThat(send("/query/move", Map.of()).statusCode()).isEqualTo(401);
       assertThat(send("/tasks/gen", Map.of()).statusCode()).isEqualTo(401);
       assertThat(send("/tasks/commit", Map.of()).statusCode()).isEqualTo(401);
+      assertThat(send("/tasks/mpps", Map.of()).statusCode()).isEqualTo(401);
       assertThat(send("/session/login", Map.of("token", "wrong")).statusCode()).isEqualTo(401);
       var login = send("/session/login", Map.of("token", token));
       session = json.readTree(login.body()).path("session").asText();

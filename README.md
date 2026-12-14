@@ -9,11 +9,11 @@ dcm-knife 是面向 RIS/PACS 实施工程师的 DICOM 调试工具。可通过�
 
 - **看文件**：完整 tag 树（含私有 tag、序列嵌套）、传输语法、文件元信息、字符集诊断与修复，首帧缩略图（含无损 JPEG、JPEG-LS、JPEG 2000）。
 - **改文件**：单个/批量修改 tag、脱敏，按内置或文件模板生成分层测试数据（`gen`）。
-- **网络调试**：C-ECHO、C-FIND（Patient/Study/Series/Image 与 Modality Worklist）、C-STORE（批量、可续传）、C-MOVE、C-GET 和存储承诺（`commit`）。
+- **网络调试**：C-ECHO、C-FIND（Patient/Study/Series/Image 与 Modality Worklist）、C-STORE（批量、可续传）、C-MOVE、C-GET、存储承诺（`commit`）和 MPPS 上报（`mpps`）。
 - **模拟服务端**：Storage SCP（含存储承诺回报和故障模拟）、MWL SCP（JSON/CSV 驱动，接收 MPPS 并与工作列表对照）、Query/Retrieve SCP（基于本地目录的 SQLite 索引）。
 - **协商诊断**：每次关联输出可读的诊断报告，附中文原因和排查建议。
 - **自动化**：`--format json` 输出单个结果，`--format jsonl` 逐行输出事件和最终结果。用 `capabilities` 查看命令、参数与错误码，用 `schema commit` 查看存储承诺结果格式。
-- **防误操作**：向生产节点发送或请求存储承诺需要单独确认。修改默认写入新目录，原地覆盖自动保留 `.bak`。
+- **防误操作**：向生产节点发送、请求存储承诺或上报 MPPS 需要单独确认。修改默认写入新目录，原地覆盖自动保留 `.bak`。
 
 ## 支持的平台
 
@@ -70,6 +70,22 @@ dcmknife commit TESTPACS@127.0.0.1:11112 test-ct --format json
 - **部分或全部失败**　查看 `result.report.failures` 中的实例 UID、原因码和排查建议。例如 `274`（`0x0112`）表示对端找不到该实例。
 - **结果未知**　缺少 `result.report` 时请保留影像。若已有交易 UID，请用 `result.transactionUid` 核查 PACS 日志。
 
+### 在本机验证 MPPS 上报
+
+终端一先生成示例工作列表，再启动模拟 RIS（MWL SCP 默认接收 MPPS）；终端二按合成影像上报一次完成的检查。
+
+```sh
+dcmknife scp mwl --init-sample
+dcmknife scp mwl --bind 127.0.0.1 --aet TESTRIS --port 11113 --format jsonl
+```
+
+```sh
+dcmknife gen --template builtin:CT --instances 2 -o test-mpps
+dcmknife mpps TESTRIS@127.0.0.1:11113 test-mpps --format json
+```
+
+预期 `result.create.hex` 和 `result.set.hex` 均为 `0x0000`。所选文件须属于同一检查；`--status discontinued` 上报中止，`--status in-progress` 只发 N-CREATE。终端一的 `mpps_received` 事件给出模拟端的检查结果，合成影像不在示例工作列表中，会提示未排程。Web 界面从顶部导航进入“MPPS”。
+
 ### 连接已有测试节点
 
 将示例中的地址、AE Title 和查询条件换成已授权的测试环境参数。
@@ -80,11 +96,11 @@ dcmknife echo pacs
 dcmknife find pacs --level STUDY -k PatientID=12345 --format json
 ```
 
-对生产节点执行 `store`、`move` 或 `commit` 时，每次都要提供 `--confirm-production <生产节点名>`。使用同地址的临时节点或别名也要核对生产节点名。
+对生产节点执行 `store`、`move`、`commit` 或 `mpps` 时，每次都要提供 `--confirm-production <生产节点名>`。使用同地址的临时节点或别名也要核对生产节点名。
 
 ### MCP 与数据目录
 
-`dcmknife mcp --root <测试目录>` 通过标准输入输出提供 MCP 服务。默认遮蔽患者姓名、ID 等身份字段，文件访问限于指定目录及工作目录下的 `data/`。向生产节点发送或请求承诺需要人工确认。
+`dcmknife mcp --root <测试目录>` 通过标准输入输出提供 MCP 服务。默认遮蔽患者姓名、ID 等身份字段，文件访问限于指定目录及工作目录下的 `data/`。向生产节点发送、请求承诺或上报 MPPS 需要人工确认。
 
 在 Windows 上向 Claude Code 添加工具时，将下面的路径替换为实际解压目录和测试目录。更多选项及 Claude Desktop 配置见[现场使用说明](knife-dist/docs/现场使用说明.md)第 5.1 节。
 

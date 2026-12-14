@@ -7,6 +7,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dcmknife.core.config.AppPaths;
 import io.dcmknife.core.config.Node;
 import io.dcmknife.core.config.NodeStore;
+import io.dcmknife.core.mwl.MwlScp;
+import io.dcmknife.core.mwl.MwlScpOptions;
+import io.dcmknife.core.mwl.WorklistSource;
 import io.dcmknife.core.scp.StorageScp;
 import io.dcmknife.core.scp.StorageScpOptions;
 import io.dcmknife.core.stgcmt.CommitOptions;
@@ -138,6 +141,55 @@ class TaskApiTest {
     body.put("inputs", List.of(data.resolve("missing").toString()));
     assertThat(post("/api/tasks/commit", body).statusCode()).isEqualTo(404);
     assertThat(json(get("/api/tasks")).size()).isZero();
+  }
+
+  @Test
+  void mppsReportsExamAndChecksConfirmationBeforeScheduling() throws Exception {
+    Path worklist = data.resolve("worklist.json");
+    WorklistSource.writeSample(worklist);
+    var ris = new MwlScp(new MwlScpOptions("RIS", "127.0.0.1", 0, worklist, Set.of(), true, data.resolve("mpps")),
+        e -> { }, null);
+    ris.start();
+    try {
+      nodes.add(new Node("测试RIS", "RIS", "127.0.0.1", ris.port(), false, null, null), false);
+      nodes.add(new Node("生产RIS", "RIS", "127.0.0.1", ris.port(), true, null, null), false);
+      String exam = data.resolve("exam").toString();
+      String study = TestDicom.newUid();
+      for (int i = 0; i < 2; i++) {
+        TestDicom.ct().study(study).write(data.resolve("exam/" + i + ".dcm"));
+      }
+
+      var body = new HashMap<String, Object>(Map.of("node", "测试RIS", "inputs", List.of(exam)));
+      var blocked = post("/api/tasks/mpps", body);
+      assertThat(blocked.statusCode()).as(blocked.body()).isEqualTo(409);
+      assertThat(json(blocked).path("confirmationNode").asText()).isEqualTo("生产RIS");
+      body.put("status", "finished");
+      assertThat(post("/api/tasks/mpps", body).statusCode()).isEqualTo(400);
+      assertThat(json(get("/api/tasks")).size()).isZero();
+
+      body.put("status", "DISCONTINUED");
+      body.put("confirmProduction", "生产RIS");
+      var started = post("/api/tasks/mpps", body);
+      assertThat(started.statusCode()).as(started.body()).isEqualTo(202);
+      var done = await(json(started).path("id").asText());
+      assertThat(done.path("kind").asText()).isEqualTo("mpps");
+      assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("SUCCEEDED");
+      assertThat(done.at("/result/requestedStatus").asText()).isEqualTo("DISCONTINUED");
+      assertThat(done.at("/result/instances").asInt()).isEqualTo(2);
+      assertThat(done.at("/result/set/hex").asText()).isEqualTo("0x0000");
+      assertThat(done.at("/associations/0/outcome").asText()).isEqualTo("ESTABLISHED");
+      assertThat(data.resolve("mpps/" + done.at("/result/sopInstanceUid").asText() + ".dcm")).isRegularFile();
+
+      var unsupported = post("/api/tasks/mpps", Map.of("node", "测试PACS", "inputs", List.of(exam),
+          "confirmProduction", "生产PACS"));
+      var failed = await(json(unsupported).path("id").asText());
+      assertThat(failed.path("state").asText()).isEqualTo("FAILED");
+      assertThat(failed.at("/error/code").asText()).isEqualTo("DIMSE_FAILURE");
+      assertThat(failed.at("/result/create/category").asText()).isEqualTo("FAILURE");
+      assertThat(failed.at("/result/set").isMissingNode()).isTrue();
+    } finally {
+      ris.stop();
+    }
   }
 
   @Test
