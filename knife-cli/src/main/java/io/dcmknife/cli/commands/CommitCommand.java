@@ -7,7 +7,9 @@ import io.dcmknife.cli.Runner;
 import io.dcmknife.cli.text.DiagnosisTextView;
 import io.dcmknife.core.config.NodeStore;
 import io.dcmknife.core.config.ProductionGuard;
+import io.dcmknife.core.config.SettingsStore;
 import io.dcmknife.core.diag.AssociationReport;
+import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
@@ -39,6 +41,10 @@ public final class CommitCommand implements Callable<Integer> {
       description = "N-ACTION 成功后等待回报的时间（默认 60 秒）")
   int reportTimeout;
 
+  @Option(names = "--listen-port", paramLabel = "<端口>",
+      description = "同时监听此端口，接收 PACS 另开关联的回报（默认取设置中的 commitListenPort；0 表示只等原关联）")
+  Integer listenPort;
+
   @Option(names = "--confirm-production", paramLabel = "<节点名>", description = "目标为生产节点时须填写生产节点名")
   String confirmProduction;
 
@@ -51,10 +57,15 @@ public final class CommitCommand implements Callable<Integer> {
     if (reportTimeout < 1 || reportTimeout > 86_400) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--report-timeout 必须在 1 到 86400 秒之间");
     }
+    Integer port = listenPort != null ? listenPort : new SettingsStore(ctx.paths()).load().commitListenPort();
+    if (port != null && (port < 0 || port > 65_535)) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "--listen-port 必须在 0 到 65535 之间");
+    }
     var node = network.resolve(ctx, target);
     ProductionGuard.check(node, new NodeStore(ctx.paths()).list(), confirmProduction);
     try (var connector = network.connector(ctx)) {
-      var response = CommitClient.request(connector, node, inputs, reportTimeout, ctx.stop());
+      var response = CommitClient.request(connector, node, inputs, reportTimeout, port, ctx.stop(),
+          EventSink.NOOP);
       var error = response.diagnosis().error();
       var result = error == null ? CommandResult.success("commit", response.result())
           : CommandResult.failure("commit", error, response.result());
@@ -67,11 +78,13 @@ public final class CommitCommand implements Callable<Integer> {
     out.println("存储承诺 " + v.transactionUid() + "，请求 " + v.requested() + " 个实例，重复 " + v.duplicates()
         + "，跳过 DICOMDIR " + v.skippedDicomdir());
     if (v.actionStatus() != null) out.println("N-ACTION 状态 " + v.actionStatus());
+    if (v.listenPort() != null) out.println("同时在端口 " + v.listenPort() + " 接收另开关联的回报");
     var report = v.report();
     if (report == null) {
       out.println("未取得有效的存储承诺回报，承诺结果未知");
     } else {
-      out.println("存储承诺成功 " + report.succeeded() + "，失败 " + report.failed());
+      out.println("存储承诺成功 " + report.succeeded() + "，失败 " + report.failed() + "（经"
+          + ("new".equals(v.reportVia()) ? "另开关联" : "原关联") + "回报，来自 " + v.reportFrom() + "）");
       for (var f : report.failures()) {
         out.printf("  %s  0x%04X  %s%n", f.sopInstanceUid(), f.reason(), f.reasonText());
       }

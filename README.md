@@ -66,7 +66,7 @@ dcmknife commit TESTPACS@127.0.0.1:11112 test-ct --format json
 
 `commit` 只发送实例引用，不重传或删除影像。模拟端回报仅供联调。
 
-- **请求已受理**　N-ACTION 返回 `0x0000` 后，客户端在原关联等待 N-EVENT-REPORT。默认等待 60 秒，可用 `--report-timeout` 调整。暂不支持 PACS 另开关联回报。
+- **请求已受理**　N-ACTION 返回 `0x0000` 后，客户端在原关联等待 N-EVENT-REPORT。默认等待 60 秒，可用 `--report-timeout` 调整。PACS 另开关联回报时加 `--listen-port <端口>`（或在 `config/settings.json` 写入 `commitListenPort`），两条路先到的回报为准；需在 PACS 登记本机 AE、IP 和该端口。
 - **部分或全部失败**　查看 `result.report.failures` 中的实例 UID、原因码和排查建议。例如 `274`（`0x0112`）表示对端找不到该实例。
 - **结果未知**　缺少 `result.report` 时请保留影像。若已有交易 UID，请用 `result.transactionUid` 核查 PACS 日志。
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "存储承诺请求。只有收到并核对完整的 N-EVENT-REPORT 后才有 report。",
+  "description": "存储承诺请求。只有收到并核对完整的 N-EVENT-REPORT 后才有 report、reportVia 和 reportFrom；listenPort 为同时监听另开关联回报的端口。",
   "type": "object",
   "required": ["transactionUid", "requested", "duplicates", "skippedDicomdir"],
   "properties": {
@@ -9,6 +9,9 @@
     "duplicates": { "type": "integer", "minimum": 0 },
     "skippedDicomdir": { "type": "integer", "minimum": 0 },
     "actionStatus": { "type": "string", "pattern": "^0x[0-9A-F]{4}$" },
+    "listenPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "reportVia": { "enum": ["same", "new"] },
+    "reportFrom": { "type": "string", "minLength": 1 },
     "report": {
       "type": "object",
       "required": ["succeeded", "failed", "failures"],

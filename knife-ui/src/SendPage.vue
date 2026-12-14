@@ -27,6 +27,7 @@ const nodeName = ref('')
 const parallel = ref(1)
 const reportTimeout = ref(60)
 const mppsStatus = ref('COMPLETED')
+const listenPort = ref('')
 const confirmName = ref('')
 const confirming = ref(false)
 const busy = ref(false)
@@ -60,7 +61,9 @@ const pending = ref(null)
 
 function begin() {
   if (commit.value) {
-    return start({ node: nodeName.value, inputs: [...inputs.value], reportTimeout: reportTimeout.value })
+    const body = { node: nodeName.value, inputs: [...inputs.value], reportTimeout: reportTimeout.value }
+    if (listenPort.value !== '' && listenPort.value !== null) body.listenPort = Number(listenPort.value)
+    return start(body)
   }
   if (mpps.value) {
     return start({ node: nodeName.value, inputs: [...inputs.value], status: mppsStatus.value })
@@ -95,7 +98,7 @@ function cancel() {
   confirmName.value = ''
 }
 
-watch([kind, nodeName, inputs, reportTimeout, mppsStatus], () => {
+watch([kind, nodeName, inputs, reportTimeout, listenPort, mppsStatus], () => {
   cancel()
   problem.value = null
 })
@@ -155,7 +158,7 @@ onMounted(async () => {
         <section class="sheet">
           <div class="panel-heading">
             <h2>{{ commit ? '承诺请求' : mpps ? 'MPPS 设置' : '发送设置' }}</h2>
-            <span v-if="commit" class="tag">原关联回报</span>
+            <span v-if="commit" class="tag">{{ listenPort ? '原关联或回连端口' : '原关联回报' }}</span>
             <span v-else-if="mpps" class="tag">同一关联 N-CREATE + N-SET</span>
           </div>
           <form class="panel-body form-grid" :class="{ 'commit-form': mode !== 'store', 'mpps-form': mpps }" @submit.prevent="begin">
@@ -166,6 +169,8 @@ onMounted(async () => {
               </select>
             </label>
             <label v-if="commit">回报超时（秒）<input v-model.number="reportTimeout" :disabled="busy" type="number" min="1" max="86400" required></label>
+            <label v-if="commit" class="wide">回连端口（可选）<input v-model="listenPort" :disabled="busy" type="number" min="0" max="65535" placeholder="留空按设置 commitListenPort；0 只等原关联">
+              <small class="muted">PACS 另开关联回报时，需在 PACS 中登记本机 AE、IP 和此端口，并在防火墙放行。</small></label>
             <label v-else-if="mpps">最终状态
               <select v-model="mppsStatus" :disabled="busy">
                 <option v-for="s in MPPS_STATUSES" :key="s.value" :value="s.value">{{ s.label }}</option>
@@ -192,7 +197,7 @@ onMounted(async () => {
         <TaskView v-if="taskId" :key="taskId" :task-id="taskId" :busy="busy" @resume="resume" @finished="refresh" />
         <section v-else-if="commit" class="sheet panel-body guide">
           <h2>如何判断承诺结果</h2>
-          <p><strong>1　请求受理</strong>　N-ACTION 成功后开始计时，请保持 PACS 在原关联上回报。</p>
+          <p><strong>1　请求受理</strong>　N-ACTION 成功后开始计时。PACS 在原关联回报，或填写回连端口后另开关联回报。</p>
           <p><strong>2　核对回报</strong>　收到 N-EVENT-REPORT 后，逐个核对实例。超时或停止时，请用交易 UID 向 PACS 核查。</p>
         </section>
         <section v-else-if="mpps" class="sheet panel-body guide">
@@ -226,6 +231,8 @@ onMounted(async () => {
 .commit-form > :is(p, button) { grid-column: 1 / -1; }
 .commit-form button { margin-top: 4px; }
 .mpps-form { grid-template-columns: minmax(0, 1fr) 220px; }
+.commit-form > .wide { grid-column: 1 / -1; }
+.commit-form small { display: block; font-weight: normal; margin-top: 4px; }
 .guide p, .history button { font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
 .guide strong { color: var(--blue); }
 @media (max-width: 620px) {

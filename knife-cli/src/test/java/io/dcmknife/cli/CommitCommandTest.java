@@ -121,4 +121,30 @@ class CommitCommandTest {
     assertThat(confirmed.stdoutJson().at("/error/code").asText()).isEqualTo("CONNECTION_REFUSED");
     ContractAssertions.assertValid("commit", confirmed.stdoutJson());
   }
+
+  @Test
+  void receivesReportOnNewAssociationFromOptionOrSettings() throws Exception {
+    int listen = TestScp.freePort();
+    String target = start(new CommitOptions(true, CommitOptions.ReplyMode.NEW, null, listen, null, null));
+    var h = CliHarness.withHome(dir.resolve("home"));
+    Path f = TestDicom.ct().write(dir.resolve("a.dcm"));
+    assertThat(h.run("store", target, f.toString()).exitCode()).isZero();
+
+    var noListener = h.run("commit", target, f.toString(), "--report-timeout", "2", "--format", "json");
+    assertThat(noListener.exitCode()).isOne();
+    assertThat(noListener.stdoutJson().at("/result/listenPort").isMissingNode()).isTrue();
+
+    var r = h.run("commit", target, f.toString(), "--listen-port", String.valueOf(listen), "--format", "json");
+    assertThat(r.exitCode()).as(r.stdout()).isZero();
+    ContractAssertions.assertValid("commit", r.stdoutJson());
+    assertThat(r.stdoutJson().at("/result/listenPort").asInt()).isEqualTo(listen);
+    assertThat(r.stdoutJson().at("/result/reportVia").asText()).isEqualTo("new");
+    assertThat(r.stdoutJson().at("/result/reportFrom").asText()).startsWith("PACS@");
+
+    Files.writeString(dir.resolve("home/config/settings.json"), "{\"commitListenPort\":" + listen + "}");
+    var text = h.run("commit", target, f.toString());
+    assertThat(text.exitCode()).as(text.stdout()).isZero();
+    assertThat(text.stdout()).contains("同时在端口 " + listen, "经另开关联回报");
+    assertThat(h.run("commit", target, f.toString(), "--listen-port", "70000").exitCode()).isEqualTo(2);
+  }
 }

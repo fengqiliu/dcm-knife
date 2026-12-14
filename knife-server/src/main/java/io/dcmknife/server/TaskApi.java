@@ -59,7 +59,8 @@ final class TaskApi {
 
   record StoreBody(String node, List<String> inputs, Integer parallel, String confirmProduction, String resumeJobId) {}
 
-  record CommitBody(String node, List<String> inputs, Integer reportTimeout, String confirmProduction) {}
+  record CommitBody(String node, List<String> inputs, Integer reportTimeout, Integer listenPort,
+      String confirmProduction) {}
 
   record MppsBody(String node, List<String> inputs, String status, String confirmProduction) {}
 
@@ -105,14 +106,19 @@ final class TaskApi {
     if (timeout < 1 || timeout > 86_400) {
       throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "回报超时须在 1 到 86400 秒之间");
     }
+    var saved = settings.load();
+    Integer listenPort = body.listenPort() != null ? body.listenPort() : saved.commitListenPort();
+    if (listenPort != null && (listenPort < 0 || listenPort > 65_535)) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "回连端口须在 0 到 65535 之间");
+    }
     var inputs = existing(body.inputs());
     String name = required(body.node(), "目标节点");
     Node node = confirmedNode(ctx, name, body.confirmProduction(), "请求存储承诺需要确认生产节点");
     if (node == null) return;
-    String localAet = settings.load().localAet();
+    String localAet = saved.localAet();
     ctx.status(202).json(tasks.start("commit", "存储承诺 → " + name, (events, stop) -> {
       try (var connector = new ScuConnector(localAet, Timeouts.defaults(), false, reports)) {
-        var response = CommitClient.request(connector, node, inputs, timeout, stop, events);
+        var response = CommitClient.request(connector, node, inputs, timeout, listenPort, stop, events);
         events.emit(KnifeEvent.of("association", Map.of("report", response.diagnosis())));
         var error = response.diagnosis().error();
         return error == null ? response.result() : new TaskRegistry.FailedResult(response.result(), error);
