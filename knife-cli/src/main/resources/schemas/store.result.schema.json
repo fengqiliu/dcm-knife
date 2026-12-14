@@ -133,6 +133,12 @@
         },
         "production": {
           "type": "boolean"
+        },
+        "tls": {
+          "type": "object",
+          "required": ["enabled", "insecure"],
+          "properties": { "enabled": { "const": true }, "insecure": { "type": "boolean" } },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

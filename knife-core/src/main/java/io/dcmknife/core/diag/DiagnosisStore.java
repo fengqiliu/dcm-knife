@@ -37,6 +37,11 @@ public class DiagnosisStore {
   private static final Pattern KEY = Pattern.compile("[0-9]{8}-[0-9]{6}-[0-9a-f]{8}");
   private final AppPaths paths;
 
+  /** 诊断报告所在的便携目录。 */
+  public AppPaths paths() {
+    return paths;
+  }
+
   public DiagnosisStore(AppPaths paths) {
     this.paths = paths;
   }

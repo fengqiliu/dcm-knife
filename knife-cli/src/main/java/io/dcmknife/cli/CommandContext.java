@@ -5,8 +5,11 @@ import io.dcmknife.cli.output.OutputWriter;
 import io.dcmknife.core.config.AppPaths;
 import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.event.StopSignal;
+import io.dcmknife.core.result.KnifeWarning;
 import java.io.PrintStream;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 /** 一次命令执行的上下文：输出格式、流、事件接收方。 */
 public final class CommandContext {
@@ -17,6 +20,7 @@ public final class CommandContext {
   private final StopSignal stop;
   private final boolean inProcess;
   private AppPaths paths;
+  private final List<KnifeWarning> warnings = new ArrayList<>();
 
   public CommandContext(GlobalOptions options, PrintStream out, PrintStream err) {
     this(options, out, err, StopSignal.NEVER);
@@ -64,6 +68,17 @@ public final class CommandContext {
 
   public EventSink events() {
     return events;
+  }
+
+  /** 命令执行中产生、由 {@link Runner} 合并到结果中的警告（同一警告码只保留一条）。 */
+  public synchronized void addWarning(KnifeWarning warning) {
+    if (warnings.stream().noneMatch(w -> w.code().equals(warning.code()))) {
+      warnings.add(warning);
+    }
+  }
+
+  public synchronized List<KnifeWarning> warnings() {
+    return List.copyOf(warnings);
   }
 
   public PrintStream err() {

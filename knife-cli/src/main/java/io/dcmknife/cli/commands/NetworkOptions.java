@@ -11,6 +11,7 @@ import io.dcmknife.core.net.ScuConnector;
 import io.dcmknife.core.net.Timeouts;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
+import io.dcmknife.core.result.WarningCodes;
 import picocli.CommandLine.Option;
 
 /** 网络命令共用的选项（picocli mixin）。 */
@@ -23,6 +24,12 @@ public class NetworkOptions {
 
   @Option(names = "--response-timeout", paramLabel = "<秒>", description = "等待响应的超时（默认 30 秒）")
   Integer responseTimeoutSeconds;
+
+  @Option(names = "--tls", description = "用 DICOM TLS 连接（节点已配置 TLS 时不必加）")
+  boolean tls;
+
+  @Option(names = "--tls-insecure", description = "用 TLS 连接但不校验对方证书，仅用于排查（隐含 --tls）")
+  boolean tlsInsecure;
 
   public String callingAet(CommandContext ctx) {
     String aet = callingAe != null ? callingAe : new SettingsStore(ctx.paths()).load().localAet();
@@ -43,9 +50,18 @@ public class NetworkOptions {
     return t;
   }
 
-  /** 按节点名或 {@code AE@主机:端口} 解析目标节点。 */
+  /** 按节点名或 {@code AE@主机:端口} 解析目标节点，并按 {@code --tls}、{@code --tls-insecure} 打开 TLS。 */
   public Node resolve(CommandContext ctx, String ref) {
-    return new NodeResolver(new NodeStore(ctx.paths())).resolve(NodeRef.parse(ref));
+    return withTls(ctx, new NodeResolver(new NodeStore(ctx.paths())).resolve(NodeRef.parse(ref)));
+  }
+
+  /** 按 {@code --tls}、{@code --tls-insecure} 打开节点的 TLS；跳过证书校验时给出警告。 */
+  public Node withTls(CommandContext ctx, Node node) {
+    Node n = tls || tlsInsecure ? node.withTls(tlsInsecure) : node;
+    if (n.tls().insecure()) {
+      ctx.addWarning(WarningCodes.TLS_INSECURE.toWarning(null));
+    }
+    return n;
   }
 
   public ScuConnector connector(CommandContext ctx) {

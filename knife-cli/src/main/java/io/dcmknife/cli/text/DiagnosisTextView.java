@@ -20,6 +20,15 @@ public final class DiagnosisTextView {
       out.println("对方实现：" + nullToDash(r.remoteImplClassUid()) + " " + nullToDash(r.remoteImplVersionName())
           + "    最大 PDU：提议 " + nullToDash(r.proposedMaxPdu()) + " / 对方 " + nullToDash(r.acceptedMaxPdu()));
     }
+    if (r.tls() != null) {
+      var t = r.tls();
+      out.println("TLS：" + (t.protocol() == null ? "握手未完成" : t.protocol() + "  " + t.cipherSuite())
+          + (t.insecure() ? "    已跳过证书校验" : ""));
+      if (t.peerSubject() != null) {
+        out.println("对方证书：" + t.peerSubject() + "    签发者：" + t.peerIssuer() + "    有效期至 "
+            + t.peerNotAfter());
+      }
+    }
     if (!r.presentationContexts().isEmpty()) {
       out.println("表示上下文：");
       for (PcRow pc : r.presentationContexts()) {

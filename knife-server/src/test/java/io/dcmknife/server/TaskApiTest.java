@@ -218,6 +218,25 @@ class TaskApiTest {
   }
 
   @Test
+  void tlsNodeIsSavedAndEchoedWithCertificateDetails() throws Exception {
+    Path certs = data.resolve("certs");
+    Files.createDirectories(certs);
+    Path serverP12 = io.dcmknife.testing.TestTls.keypair(certs, "server", "pacs-web");
+    io.dcmknife.testing.TestTls.exportPem(serverP12, home.resolve("config/tls/ca/hospital.pem"));
+    try (var scp = io.dcmknife.testing.TestScp.startTls("TLSPACS", serverP12, null)) {
+      var node = Map.of("name", "加密PACS", "aet", "TLSPACS", "host", "127.0.0.1", "port", scp.port(),
+          "production", false, "tls", Map.of("enabled", true, "insecure", false));
+      assertThat(post("/api/nodes", node).statusCode()).isEqualTo(201);
+      var saved = Stream.of(MAPPER.treeToValue(json(get("/api/nodes")), JsonNode[].class))
+          .filter(n -> n.path("name").asText().equals("加密PACS")).findFirst().orElseThrow();
+      assertThat(saved.at("/tls/enabled").asBoolean()).isTrue();
+      var echo = json(post("/api/nodes/echo", Map.of("name", "加密PACS")));
+      assertThat(echo.path("ok").asBoolean()).as(echo.toString()).isTrue();
+      assertThat(echo.at("/report/tls/peerSubject").asText()).contains("CN=pacs-web");
+    }
+  }
+
+  @Test
   void commitWaitingForReportCanBeStoppedOrTimeOut() throws Exception {
     var delayed = new CommitOptions(true, CommitOptions.ReplyMode.SAME, null, null, null, Duration.ofSeconds(3));
     var peer = new StorageScp(new StorageScpOptions("DELAY", "127.0.0.1", 0, data.resolve("delayed"),

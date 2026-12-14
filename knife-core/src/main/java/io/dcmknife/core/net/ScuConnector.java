@@ -1,18 +1,25 @@
 package io.dcmknife.core.net;
 
 import io.dcmknife.core.config.Node;
-import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.AssociationReport.Endpoint;
+import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.DiagnosisStore;
 import io.dcmknife.core.diag.PduLogCapture;
 import io.dcmknife.core.diag.ReportBuilder;
 import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.result.ErrorCode;
+import io.dcmknife.core.result.KnifeException;
+import java.security.GeneralSecurityException;
+import java.security.cert.X509Certificate;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocket;
 import org.dcm4che3.net.ApplicationEntity;
 import org.dcm4che3.net.Association;
 import org.dcm4che3.net.Connection;
@@ -49,8 +56,21 @@ public final class ScuConnector implements AutoCloseable {
     return t;
   });
   private DicomServiceRegistry registry;
+  private TlsMaterial tlsMaterial;
+  private TlsMaterial.RecordingTrustManager trust;
+  private Connection tlsLocal;
 
+  /**
+   * TLS 证书材料在第一次连接 TLS 节点时从 {@code store} 所在便携目录的 {@code config/tls} 读取；没有 {@code store}
+   * 时只信任 JDK 根证书。
+   */
   public ScuConnector(String callingAet, Timeouts t, boolean verbose, DiagnosisStore store) {
+    this(callingAet, t, verbose, store, null);
+  }
+
+  /** @param tls TLS 证书材料，null 时按 {@code store} 所在便携目录读取 */
+  public ScuConnector(String callingAet, Timeouts t, boolean verbose, DiagnosisStore store, TlsMaterial tls) {
+    this.tlsMaterial = tls;
     this.callingAet = callingAet;
     this.verbose = verbose;
     this.store = store;
@@ -110,18 +130,43 @@ public final class ScuConnector implements AutoCloseable {
     Connection remoteConn = new Connection();
     remoteConn.setHostname(remote.host());
     remoteConn.setPort(remote.port());
+    boolean tls = remote.tls().enabled();
+    Connection from = local;
+    if (tls) {
+      try {
+        from = tlsLocal(remote.tls().insecure());
+      } catch (KnifeException e) {
+        report.failed(e.toError());
+        throw new AssociationFailure(finishReport(report, capture, store), report.error(), e);
+      }
+      remoteConn.setTlsCipherSuites(from.getTlsCipherSuites());
+      remoteConn.setTlsProtocols(TlsMaterial.PROTOCOLS);
+    }
     Association as;
     try {
-      as = stop == StopSignal.NEVER ? ae.connect(local, remoteConn, rq) : connectStoppable(remoteConn, rq, stop);
+      as = stop == StopSignal.NEVER ? ae.connect(from, remoteConn, rq) : connectStoppable(from, remoteConn, rq, stop);
     } catch (Stopped e) {
+      if (tls) report.tls(tlsInfo(null));
       report.failed(ErrorCode.STOPPED.toError("建立关联时按要求停止"));
       throw new AssociationFailure(finishReport(report, capture, store), report.error(), null);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
+      if (tls) report.tls(tlsInfo(null));
       throw fail(report, capture, e);
     } catch (Exception e) {
-      throw fail(report, capture, e);
+      if (!tls) {
+        throw fail(report, capture, e);
+      }
+      report.tls(tlsInfo(null));
+      report.failed(e);
+      if (ErrorCode.PEER_CLOSED.name().equals(report.error().code()) && trust.lastChain() != null) {
+        // TLS 1.3 下对方在握手完成后才校验客户端证书，不认可时直接断开，本机只看到连接被关闭。
+        report.failed(ErrorCode.TLS_CLIENT_CERT_REQUIRED.toError("TLS 握手后对方立即断开连接，"
+            + (tlsMaterial.keyManager() == null ? "本机没有配置客户端证书" : "对方可能不认可本机的客户端证书")));
+      }
+      throw new AssociationFailure(finishReport(report, capture, store), report.error(), e);
     }
+    if (tls) report.tls(tlsInfo(as.getSocket() instanceof SSLSocket s ? s.getSession() : null));
     report.negotiated(as.getAAssociateAC());
     boolean anyAccepted = as.getAAssociateAC().getPresentationContexts().stream()
         .anyMatch(PresentationContext::isAccepted);
@@ -143,14 +188,15 @@ public final class ScuConnector implements AutoCloseable {
   }
 
   /** 在执行线程上建立关联，调用方等待结果或停止信号，先到者为准；停止后才建立的关联立即中止。 */
-  private Association connectStoppable(Connection remoteConn, AAssociateRQ rq, StopSignal stop) throws Exception {
+  private Association connectStoppable(Connection from, Connection remoteConn, AAssociateRQ rq, StopSignal stop)
+      throws Exception {
     if (stop.stopped()) {
       throw new Stopped();
     }
     var result = new CompletableFuture<Association>();
     executor.execute(() -> {
       try {
-        Association as = ae.connect(local, remoteConn, rq);
+        Association as = ae.connect(from, remoteConn, rq);
         if (!result.complete(as)) {
           as.abort();
         }
@@ -169,6 +215,60 @@ public final class ScuConnector implements AutoCloseable {
     } finally {
       detach.run();
     }
+  }
+
+  /** TLS 用的本地连接：第一次使用时读取证书材料并创建，之后复用。 */
+  private synchronized Connection tlsLocal(boolean insecure) {
+    if (tlsLocal == null) {
+      if (tlsMaterial == null) {
+        tlsMaterial = store == null ? TlsMaterial.jdkDefaults()
+            : TlsMaterial.load(store.paths().config().resolve("tls"));
+      }
+      trust = tlsMaterial.recordingTrustManager();
+      device.setTrustManager(trust);
+      if (tlsMaterial.keyManager() != null) {
+        device.setKeyManager(tlsMaterial.keyManager());
+      }
+      Connection c = new Connection();
+      c.setConnectTimeout(local.getConnectTimeout());
+      c.setAcceptTimeout(local.getAcceptTimeout());
+      c.setResponseTimeout(local.getResponseTimeout());
+      c.setRetrieveTimeout(local.getRetrieveTimeout());
+      c.setReleaseTimeout(local.getReleaseTimeout());
+      try {
+        c.setTlsCipherSuites(SSLContext.getDefault().getDefaultSSLParameters().getCipherSuites());
+      } catch (GeneralSecurityException e) {
+        throw new KnifeException(ErrorCode.INTERNAL_ERROR, "无法初始化 TLS：" + e.getMessage(), e);
+      }
+      c.setTlsProtocols(TlsMaterial.PROTOCOLS);
+      device.addConnection(c);
+      ae.addConnection(c);
+      tlsLocal = c;
+    }
+    trust.insecure(insecure);
+    return tlsLocal;
+  }
+
+  /** 本次 TLS 连接的信息；{@code session} 为 null 时（握手失败）只记录对方出示过的证书。 */
+  private AssociationReport.TlsInfo tlsInfo(SSLSession session) {
+    X509Certificate peer = null;
+    if (session != null) {
+      try {
+        if (session.getPeerCertificates()[0] instanceof X509Certificate x) peer = x;
+      } catch (SSLPeerUnverifiedException e) {
+        // 没有对方证书
+      }
+    }
+    if (peer == null && trust != null && trust.lastChain() != null && trust.lastChain().length > 0) {
+      peer = trust.lastChain()[0];
+    }
+    return new AssociationReport.TlsInfo(
+        session == null ? null : session.getProtocol(),
+        session == null ? null : session.getCipherSuite(),
+        peer == null ? null : peer.getSubjectX500Principal().getName(),
+        peer == null ? null : peer.getIssuerX500Principal().getName(),
+        peer == null ? null : peer.getNotAfter().toInstant().toString(),
+        trust != null && trust.insecure());
   }
 
   private AssociationFailure fail(ReportBuilder report, PduLogCapture capture, Exception e) {

@@ -38,6 +38,7 @@ public final class ReportBuilder {
   private KnifeError error;
   private Outcome failedOutcome;
   private List<String> pduLog = List.of();
+  private AssociationReport.TlsInfo tls;
 
   private ReportBuilder(Direction direction, Endpoint local, Endpoint remote, AAssociateRQ rq) {
     this.direction = direction;
@@ -121,6 +122,12 @@ public final class ReportBuilder {
     return error;
   }
 
+  /** 记录 TLS 信息。 */
+  public ReportBuilder tls(AssociationReport.TlsInfo info) {
+    tls = info;
+    return this;
+  }
+
   public AssociationReport build() {
     Outcome outcome = failedOutcome != null ? failedOutcome
         : negotiatedAt != null ? Outcome.ESTABLISHED : Outcome.FAILED;
@@ -136,7 +143,7 @@ public final class ReportBuilder {
         ac == null ? null : ac.getMaxPDULength(),
         ac == null ? null : ac.getImplClassUID(),
         ac == null ? null : ac.getImplVersionName(),
-        rows(), outcome, error, timings, pduLog);
+        rows(), outcome, error, timings, pduLog, tls);
   }
 
   private List<PcRow> rows() {

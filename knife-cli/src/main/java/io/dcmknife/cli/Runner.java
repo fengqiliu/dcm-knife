@@ -43,6 +43,11 @@ public final class Runner {
     } finally {
       closeLogs.run();
     }
+    if (!ctx.warnings().isEmpty()) {
+      var warnings = new ArrayList<>(result.warnings());
+      warnings.addAll(ctx.warnings());
+      result = result.withWarnings(warnings);
+    }
     if (paths != null && paths.fallbackWarning().isPresent()) {
       var warnings = new ArrayList<>(result.warnings());
       warnings.addFirst(paths.fallbackWarning().orElseThrow());

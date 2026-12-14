@@ -28,7 +28,8 @@ public final class NodeTextView {
 
   private static String summary(Node node) {
     return "%s  %s@%s:%d  %s%s".formatted(node.name(), node.aet(), node.host(), node.port(),
-        node.production() ? "[生产]" : "[非生产]",
+        (node.production() ? "[生产]" : "[非生产]")
+            + (!node.tls().enabled() ? "" : node.tls().insecure() ? "  [TLS 不校验证书]" : "  [TLS]"),
         node.description() == null || node.description().isBlank() ? "" : "  " + node.description());
   }
 }
