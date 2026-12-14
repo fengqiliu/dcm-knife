@@ -72,6 +72,8 @@ class AllCommandsContractTest {
     mwl = new MwlScp(new MwlScpOptions("MWLSCP", "127.0.0.1", 0, worklist, Set.of()), e -> { }, null);
     mwl.start();
     recv = receiver("RECV", t.resolve("recv"), null);
+    Path archived = TestDicom.ct().write(t.resolve("archived.dcm"));
+    assertThat(h.run("store", "RECV@127.0.0.1:" + recv.port(), archived.toString()).exitCode()).isZero();
     rejecting = receiver("REJECT", t.resolve("recv-reject"), 0xA700);
     moveDest = receiver("DEST", t.resolve("movedest"), null);
 
@@ -204,6 +206,12 @@ class AllCommandsContractTest {
         a("store", "REJECT@127.0.0.1:" + rejecting.port(), a, "--format", "json"), null, 1));
     l.add(new Invocation("store resume unknown job", "store",
         a("store", "RECV@127.0.0.1:104", "--resume", "20260101-000000-abcd", "--format", "json"), null, 2));
+
+    String archived = t.resolve("archived.dcm").toString();
+    l.add(new Invocation("commit stored", "commit",
+        a("commit", "RECV@127.0.0.1:" + recv.port(), archived, "--format", "json"), null, 0));
+    l.add(new Invocation("commit missing", "commit",
+        a("commit", "REJECT@127.0.0.1:" + rejecting.port(), archived, "--format", "json"), null, 1));
 
     l.add(new Invocation("find mwl ok", "find", a("find", mwlNode, "--level", "MWL", "--format", "json"), null, 0));
     l.add(new Invocation("find unsupported sop class", "find",

@@ -336,19 +336,25 @@ public final class CommitService extends AbstractDicomService {
     return m;
   }
 
-  /** N-EVENT-REPORT 的 Event Information：成功的列在 Referenced SOP Sequence，失败的列在 Failed SOP Sequence。 */
-  public static Attributes eventInfo(String tx, CommitOutcome outcome) {
+  /** N-ACTION 的 Action Information，与回报共用交易 UID、实例引用的编码。 */
+  static Attributes actionInfo(String tx, List<CommitItem> items) {
     Attributes info = new Attributes();
     info.setString(Tag.TransactionUID, VR.UI, tx);
-    if (!outcome.succeeded().isEmpty()) {
-      Sequence ok = info.newSequence(Tag.ReferencedSOPSequence, outcome.succeeded().size());
-      for (CommitItem i : outcome.succeeded()) {
+    if (!items.isEmpty()) {
+      Sequence ok = info.newSequence(Tag.ReferencedSOPSequence, items.size());
+      for (CommitItem i : items) {
         Attributes it = new Attributes(2);
         it.setString(Tag.ReferencedSOPClassUID, VR.UI, i.sopClassUid());
         it.setString(Tag.ReferencedSOPInstanceUID, VR.UI, i.sopInstanceUid());
         ok.add(it);
       }
     }
+    return info;
+  }
+
+  /** N-EVENT-REPORT 的 Event Information：成功的列在 Referenced SOP Sequence，失败的列在 Failed SOP Sequence。 */
+  public static Attributes eventInfo(String tx, CommitOutcome outcome) {
+    Attributes info = actionInfo(tx, outcome.succeeded());
     if (!outcome.failed().isEmpty()) {
       Sequence bad = info.newSequence(Tag.FailedSOPSequence, outcome.failed().size());
       for (CommitFailure f : outcome.failed()) {

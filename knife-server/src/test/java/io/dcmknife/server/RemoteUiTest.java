@@ -55,6 +55,7 @@ class RemoteUiTest {
       assertThat(send("/query/find", Map.of()).statusCode()).isEqualTo(401);
       assertThat(send("/query/move", Map.of()).statusCode()).isEqualTo(401);
       assertThat(send("/tasks/gen", Map.of()).statusCode()).isEqualTo(401);
+      assertThat(send("/tasks/commit", Map.of()).statusCode()).isEqualTo(401);
       assertThat(send("/session/login", Map.of("token", "wrong")).statusCode()).isEqualTo(401);
       var login = send("/session/login", Map.of("token", token));
       session = json.readTree(login.body()).path("session").asText();
@@ -68,6 +69,8 @@ class RemoteUiTest {
       assertThat(send("/scp/mwl/worklist/open", Map.of("path", home.resolve("outside.json").toString()))
           .statusCode()).isEqualTo(403);
       assertThat(send("/tasks/edit", Map.of("inputs", List.of(home.toString()))).statusCode()).isEqualTo(403);
+      assertThat(send("/tasks/commit", Map.of("inputs", List.of(home.toString()), "node", "pacs")).statusCode())
+          .isEqualTo(403);
       assertThat(send("/files/download", Map.of("paths", List.of(home.toString()))).statusCode()).isEqualTo(403);
       var dataset = TestDicom.ct().attributes();
       dataset.setInt(Tag.Rows, VR.US, 1024);

@@ -14,6 +14,7 @@ import io.dcmknife.core.dicom.BatchRewriter;
 import io.dcmknife.core.dicom.TagPath;
 import io.dcmknife.core.edit.EditRequest;
 import io.dcmknife.core.edit.EditService;
+import io.dcmknife.core.event.KnifeEvent;
 import io.dcmknife.core.gen.Generator;
 import io.dcmknife.core.net.ScuConnector;
 import io.dcmknife.core.net.Timeouts;
@@ -23,7 +24,9 @@ import io.dcmknife.core.scu.JobStore;
 import io.dcmknife.core.scu.NodeSummary;
 import io.dcmknife.core.scu.StoreRequest;
 import io.dcmknife.core.scu.StoreService;
+import io.dcmknife.core.stgcmt.CommitClient;
 import io.javalin.config.JavalinConfig;
+import io.javalin.http.Context;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -31,7 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 后台任务接口：发送、批量修改、脱敏、字符集修复。参数在启动前同步校验，出错时不创建任务。 */
+/** 后台任务接口。参数在启动前同步校验，出错时不创建任务。 */
 final class TaskApi {
   private static final String TASKS = "/api/tasks";
   static final int MAX_PARALLEL = 8;
@@ -54,6 +57,8 @@ final class TaskApi {
   }
 
   record StoreBody(String node, List<String> inputs, Integer parallel, String confirmProduction, String resumeJobId) {}
+
+  record CommitBody(String node, List<String> inputs, Integer reportTimeout, String confirmProduction) {}
 
   record EditBody(List<String> inputs, Map<String, String> sets, List<String> deletes, String outputDir,
       boolean inPlace) {}
@@ -83,10 +88,42 @@ final class TaskApi {
     cfg.routes.get(TASKS + "/{id}", ctx -> ctx.json(tasks.get(ctx.pathParam("id"))));
     cfg.routes.post(TASKS + "/{id}/stop", ctx -> ctx.json(tasks.stop(ctx.pathParam("id"))));
     cfg.routes.post(TASKS + "/store", ctx -> ctx.status(202).json(store(UiServer.body(ctx, StoreBody.class))));
+    cfg.routes.post(TASKS + "/commit", this::commit);
     cfg.routes.post(TASKS + "/edit", ctx -> ctx.status(202).json(edit(UiServer.body(ctx, EditBody.class))));
     cfg.routes.post(TASKS + "/anon", ctx -> ctx.status(202).json(anon(UiServer.body(ctx, AnonBody.class))));
     cfg.routes.post(TASKS + "/charset-fix",
         ctx -> ctx.status(202).json(charsetFix(UiServer.body(ctx, CharsetFixBody.class))));
+  }
+
+  private void commit(Context ctx) {
+    var body = UiServer.body(ctx, CommitBody.class);
+    int timeout = body.reportTimeout() == null ? 60 : body.reportTimeout();
+    if (timeout < 1 || timeout > 86_400) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "回报超时须在 1 到 86400 秒之间");
+    }
+    var inputs = existing(body.inputs());
+    String name = required(body.node(), "目标节点");
+    var saved = nodes.list();
+    var node = saved.stream().filter(n -> name.equals(n.name())).findFirst()
+        .orElseThrow(() -> new KnifeException(ErrorCode.NODE_NOT_FOUND, name));
+    var production = ProductionGuard.productionNode(node, saved);
+    if (production.isPresent() && body.confirmProduction() == null) {
+      String expected = production.get().name();
+      ctx.status(409).json(Map.of("code", ErrorCode.CONFIRMATION_REQUIRED.name(),
+          "message", "请求存储承诺需要确认生产节点", "hint", "请输入生产节点名 " + expected,
+          "confirmationNode", expected));
+      return;
+    }
+    ProductionGuard.check(node, saved, body.confirmProduction());
+    String localAet = settings.load().localAet();
+    ctx.status(202).json(tasks.start("commit", "存储承诺 → " + name, (events, stop) -> {
+      try (var connector = new ScuConnector(localAet, Timeouts.defaults(), false, reports)) {
+        var response = CommitClient.request(connector, node, inputs, timeout, stop, events);
+        events.emit(KnifeEvent.of("association", Map.of("report", response.diagnosis())));
+        var error = response.diagnosis().error();
+        return error == null ? response.result() : new TaskRegistry.FailedResult(response.result(), error);
+      }
+    }));
   }
 
   private TaskSnapshot store(StoreBody body) {

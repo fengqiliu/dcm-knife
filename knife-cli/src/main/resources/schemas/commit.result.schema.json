@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "存储承诺请求。只有收到并核对完整的 N-EVENT-REPORT 后才有 report。",
+  "type": "object",
+  "required": ["transactionUid", "requested", "duplicates", "skippedDicomdir"],
+  "properties": {
+    "transactionUid": { "$ref": "#/$defs/uid" },
+    "requested": { "type": "integer", "minimum": 1, "maximum": 100000 },
+    "duplicates": { "type": "integer", "minimum": 0 },
+    "skippedDicomdir": { "type": "integer", "minimum": 0 },
+    "actionStatus": { "type": "string", "pattern": "^0x[0-9A-F]{4}$" },
+    "report": {
+      "type": "object",
+      "required": ["succeeded", "failed", "failures"],
+      "properties": {
+        "succeeded": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "failures": {
+          "type": "array", "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "required": ["sopInstanceUid", "sopClassUid", "reason", "reasonText"],
+            "properties": {
+              "sopInstanceUid": { "$ref": "#/$defs/uid" },
+              "sopClassUid": { "$ref": "#/$defs/uid" },
+              "reason": { "type": "integer", "minimum": 0, "maximum": 65535 },
+              "reasonText": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "uid": { "type": "string", "minLength": 1, "maxLength": 64 }
+  }
+}

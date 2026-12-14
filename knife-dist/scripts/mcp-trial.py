@@ -124,9 +124,14 @@ def generate(client, output, count):
 
 def start_receiver(client, aet, directory):
     started = client.call('scp_store_start', {'aet': aet, 'port': '0', 'bind': '127.0.0.1', 'dir': str(directory)})
-    port = started['structuredContent'].get('port')
-    check(started['structuredContent']['running'] and port, started['structuredContent'])
-    return port
+    # A slow start can return a live service before its listening port is known.
+    state = started['structuredContent']
+    deadline = time.monotonic() + 20
+    while state['running'] and not state.get('port') and time.monotonic() < deadline:
+        time.sleep(0.25)
+        state = client.call('scp_store_status', {})['structuredContent']
+    check(state['running'] and state.get('port'), state)
+    return state['port']
 
 
 def production(client, root):
@@ -147,17 +152,21 @@ def production(client, root):
     accepted = client.call('store', store)['structuredContent']['result']
     check(accepted['succeeded'] == 1, accepted)
     check(len(client.elicitations) == 1, client.elicitations)
+    commitment = client.call('commit', {**store, 'report_timeout': '10'})['structuredContent']['result']
+    check(commitment['actionStatus'] == '0x0000' and commitment['report']['succeeded'] == 1
+          and commitment['report']['failed'] == 0, commitment)
+    check(len(client.elicitations) == 2 and 'commit' in client.elicitations[-1]['message'], client.elicitations)
 
     client.on_elicit = lambda params: {'action': 'decline'}
     declined = client.call('store', store, ok=False)['structuredContent']['error']
     check(declined['code'] == 'CONFIRMATION_REQUIRED', declined)
-    check(len(client.elicitations) == 2, client.elicitations)
+    check(len(client.elicitations) == 3, client.elicitations)
     client.on_elicit = None
 
     stopped = client.call('scp_store_stop', {})['structuredContent']['result']
-    check(stopped['filesStored'] == 1, stopped)
+    check(stopped['filesStored'] == 1 and stopped['commitRequests'] == 1, stopped)
     log(stage='production-confirmation', node=node, accepted=accepted['succeeded'], declinedCode=declined['code'],
-        receivedByProduction=stopped['filesStored'], status='PASS')
+        committed=commitment['report']['succeeded'], receivedByProduction=stopped['filesStored'], status='PASS')
 
 
 def cancellation(client):
