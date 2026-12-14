@@ -18,7 +18,7 @@ const hex = value => '0x' + value.toString(16).toUpperCase().padStart(4, '0')
   <div class="commit-result">
     <div class="stamp">请求时间 {{ new Date(task.startedAt).toLocaleString() }}</div>
     <p v-if="task.state === 'RUNNING'" class="feedback" role="status">
-      {{ result ? 'PACS 已受理请求，正在等待原关联回报。' : '正在检查文件并向 PACS 请求存储承诺…' }}
+      {{ result ? (result.listenPort ? 'PACS 已受理请求，正在等待原关联或回连端口 ' + result.listenPort + ' 的回报。' : 'PACS 已受理请求，正在等待原关联回报。') : '正在检查文件并向 PACS 请求存储承诺…' }}
       <small>停止只会中止本次等待，PACS 可能继续处理已受理的请求。</small>
     </p>
     <div v-else-if="report" class="totals">
@@ -31,6 +31,8 @@ const hex = value => '0x' + value.toString(16).toUpperCase().padStart(4, '0')
       <p>交易 UID　<span class="mono">{{ result.transactionUid }}</span></p>
       <p class="meta">
         <span v-if="result.actionStatus">N-ACTION　<span class="mono">{{ result.actionStatus }}</span></span>
+        <span v-if="result.reportVia">经{{ result.reportVia === 'new' ? '另开关联' : '原关联' }}回报<template v-if="result.reportFrom">（<span class="mono">{{ result.reportFrom }}</span>）</template></span>
+        <span v-else-if="result.listenPort">回连端口 {{ result.listenPort }}</span>
         <span v-if="!report">请求 {{ result.requested }} 个实例</span>
         <span>合并重复 {{ result.duplicates }} 项</span>
         <span>跳过 DICOMDIR {{ result.skippedDicomdir }} 项</span>

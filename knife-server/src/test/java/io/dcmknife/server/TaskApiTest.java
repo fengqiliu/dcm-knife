@@ -193,6 +193,31 @@ class TaskApiTest {
   }
 
   @Test
+  void commitReceivesReportOnListenPort() throws Exception {
+    int listen = io.dcmknife.testing.TestScp.freePort();
+    var options = new CommitOptions(true, CommitOptions.ReplyMode.NEW, null, listen, null, null);
+    var pacs = new StorageScp(new StorageScpOptions("NEWPACS", "127.0.0.1", 0, data.resolve("newrecv"), null, null,
+        null, null, options), e -> { }, null);
+    pacs.start();
+    try {
+      nodes.add(new Node("回连PACS", "NEWPACS", "127.0.0.1", pacs.port(), false, null, null), false);
+      String file = cts("listen", 1).resolve("000.dcm").toString();
+      var body = Map.of("node", "回连PACS", "inputs", List.of(file));
+      assertThat(await(json(post("/api/tasks/store", body)).path("id").asText()).path("state").asText())
+          .isEqualTo("SUCCEEDED");
+      assertThat(post("/api/tasks/commit", Map.of("node", "回连PACS", "inputs", List.of(file), "listenPort", 70000))
+          .statusCode()).isEqualTo(400);
+      var done = await(json(post("/api/tasks/commit",
+          Map.of("node", "回连PACS", "inputs", List.of(file), "listenPort", listen))).path("id").asText());
+      assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("SUCCEEDED");
+      assertThat(done.at("/result/reportVia").asText()).isEqualTo("new");
+      assertThat(done.at("/result/listenPort").asInt()).isEqualTo(listen);
+    } finally {
+      pacs.stop();
+    }
+  }
+
+  @Test
   void commitWaitingForReportCanBeStoppedOrTimeOut() throws Exception {
     var delayed = new CommitOptions(true, CommitOptions.ReplyMode.SAME, null, null, null, Duration.ofSeconds(3));
     var peer = new StorageScp(new StorageScpOptions("DELAY", "127.0.0.1", 0, data.resolve("delayed"),

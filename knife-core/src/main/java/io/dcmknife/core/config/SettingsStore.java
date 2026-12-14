@@ -34,11 +34,13 @@ public final class SettingsStore {
           value.localAet() == null ? defaults.localAet() : value.localAet(),
           value.storeScpPort() == null ? defaults.storeScpPort() : value.storeScpPort(),
           value.mwlScpPort() == null ? defaults.mwlScpPort() : value.mwlScpPort(),
-          value.qrScpPort() == null ? defaults.qrScpPort() : value.qrScpPort());
+          value.qrScpPort() == null ? defaults.qrScpPort() : value.qrScpPort(),
+          value.commitListenPort());
     } catch (KnifeException e) {
       throw new KnifeException(ErrorCode.IO_ERROR, "配置无效 " + file + "，" + e.toError().message(), e);
     }
   }
 
-  private record SettingsFile(String localAet, Integer storeScpPort, Integer mwlScpPort, Integer qrScpPort) {}
+  private record SettingsFile(String localAet, Integer storeScpPort, Integer mwlScpPort, Integer qrScpPort,
+      Integer commitListenPort) {}
 }

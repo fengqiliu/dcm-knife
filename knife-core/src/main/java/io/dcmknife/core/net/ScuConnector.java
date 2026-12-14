@@ -72,6 +72,11 @@ public final class ScuConnector implements AutoCloseable {
     return callingAet;
   }
 
+  /** 诊断报告的保存位置，没有时为 null。 */
+  public DiagnosisStore diagnosisStore() {
+    return store;
+  }
+
   public ApplicationEntity applicationEntity() {
     return ae;
   }
