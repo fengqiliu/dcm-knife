@@ -13,7 +13,7 @@ Java source lives under each module's `src/main/java/io/dcmknife/`, with tests u
 Use JDK 21 and Maven from the repository root.
 
 - `mvn -B -ntp verify` builds the reactor and runs the default unit and integration suites.
-- `mvn -pl knife-cli -am test -Dtest=OutputContractTest` runs the CLI output contract tests with the required reactor modules.
+- `mvn -pl knife-cli -am test -Dtest=OutputContractTest -Dsurefire.failIfNoSpecifiedTests=false` runs the CLI output contract tests with the required reactor modules.
 - Run `sh knife-dist/scripts/fetch-jdks.sh`, then `mvn -Pdist -DskipTests package` to build portable ZIPs in `knife-dist/target/`. Extract the ZIP for your platform and run `dcmknife.cmd version` on Windows or `./dcmknife version` on Linux. Use `smoke.cmd` or `smoke.sh` in `knife-dist/scripts/` to smoke-test the corresponding ZIP.
 
 ## Coding Style

@@ -42,7 +42,7 @@
 mvn -B -ntp verify
 
 # 仅运行 CLI 输出契约测试（含依赖模块）
-mvn -pl knife-cli -am test -Dtest=OutputContractTest
+mvn -pl knife-cli -am test -Dtest=OutputContractTest -Dsurefire.failIfNoSpecifiedTests=false
 
 # 仅构建前端资源
 npm --prefix knife-ui run build
