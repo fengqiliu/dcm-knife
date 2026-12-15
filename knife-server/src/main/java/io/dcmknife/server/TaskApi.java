@@ -207,7 +207,7 @@ final class TaskApi {
     }
     boolean production = target.production()
         || target.name() != null && nodes.find(target.name()).map(Node::production).orElse(false);
-    return new Node(target.name(), target.aet(), target.host(), target.port(), production, null, null);
+    return new Node(target.name(), target.aet(), target.host(), target.port(), production, null, target.tls());
   }
 
   private TaskSnapshot edit(EditBody body) {

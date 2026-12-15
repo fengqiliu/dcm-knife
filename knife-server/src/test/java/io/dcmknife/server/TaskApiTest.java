@@ -357,6 +357,30 @@ class TaskApiTest {
   }
 
   @Test
+  void resumeKeepsTlsOfTheJobNode() throws Exception {
+    Path certs = Files.createDirectories(data.resolve("certs"));
+    Path serverP12 = io.dcmknife.testing.TestTls.keypair(certs, "server", "pacs-web");
+    io.dcmknife.testing.TestTls.exportPem(serverP12, home.resolve("config/tls/ca/hospital.pem"));
+    Path dir = cts("tls-resume", 1);
+    try (var tlsScp = io.dcmknife.testing.TestScp.startTls("TLSPACS", serverP12, null)) {
+      nodes.add(new Node("TLS节点", "TLSPACS", "127.0.0.1", tlsScp.port(), false, null, new Node.TlsConfig(true)),
+          false);
+      // 对端此时不提供存储服务，首次发送失败，留下可续传的任务
+      JsonNode first = await(json(post("/api/tasks/store",
+          Map.of("node", "TLS节点", "inputs", List.of(dir.toString())))).path("id").asText());
+      assertThat(first.at("/result/failed").asInt()).as(first.toString()).isOne();
+      assertThat(first.at("/associations/0/tls/protocol").asText()).startsWith("TLSv1.");
+      tlsScp.withService(new org.dcm4che3.net.service.BasicCStoreSCP("*"));
+
+      JsonNode second = await(json(post("/api/tasks/store",
+          Map.of("resumeJobId", first.at("/result/jobId").asText()))).path("id").asText());
+
+      assertThat(second.at("/associations/0/tls/protocol").asText()).as(second.toString()).startsWith("TLSv1.");
+      assertThat(second.at("/result/succeeded").asInt()).as(second.toString()).isOne();
+    }
+  }
+
+  @Test
   void sameJobCannotBeResumedTwiceAtOnce() throws Exception {
     Path dir = cts("in", 200);
     String id = json(post("/api/tasks/store", Map.of("node", "测试PACS", "inputs", List.of(dir.toString()))))
