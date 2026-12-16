@@ -43,6 +43,8 @@ dcmknife ui --port 18080
 
 Windows x64 上也可以使用原生窗口：把附加包 `dcmknife-shell-<版本>-win-x64.zip` 解压到 `dcmknife.cmd` 所在目录，双击 `dcmknife-ui.exe`。支持拖入文件和目录，关闭窗口即停止服务。
 
+也可以用安装程序 `dcmknife-setup-<版本>-win-x64.exe`，它包含主包和原生窗口，只为当前用户安装，不需要管理员权限。升级保留配置和数据，卸载时默认也保留。
+
 1. 在“节点管理”中添加测试 PACS，填写 AE Title、主机和端口，点击“Echo”测试连接。
 2. 在“发送”页选择文件或目录和目标节点。发送完成后点击“请求存储承诺 →”，当前选择会保留。
 3. 也可从顶部导航直接进入[存储承诺](http://127.0.0.1:18080/#/commit)，选择已发送的文件，核对节点后提交。页面显示交易 UID、成功数和失败数，可按实例 UID 筛选失败明细并查看关联诊断。
@@ -132,6 +134,13 @@ python knife-dist/scripts/package-shell.py
 python -B knife-dist/scripts/shell-smoke.py <主包 win-x64.zip> <附加包 zip>
 ```
 
+安装程序由上面两个 ZIP 制成，需要 NSIS 3（`winget install NSIS.NSIS`）：
+
+```sh
+python knife-dist/scripts/package-installer.py <主包 win-x64.zip> <附加包 zip>
+python -B knife-dist/scripts/installer-smoke.py <dcmknife-setup exe>    # 会短暂安装到临时目录再卸载
+```
+
 发行包冒烟测试脚本位于 [`knife-dist/scripts/`](knife-dist/scripts/)。
 
 - 在仓库根目录执行 `knife-dist\scripts\smoke.cmd <zip>`（Windows）或 `sh knife-dist/scripts/smoke.sh <zip>`（Linux、macOS）检查启动器。
@@ -142,7 +151,7 @@ python -B knife-dist/scripts/shell-smoke.py <主包 win-x64.zip> <附加包 zip>
 
 ## 持续集成
 
-- **CI**（每次推送和 PR）：在 Ubuntu、Windows、macOS 上运行 `verify`；在 Ubuntu 上一次打出五个 zip；再在五个平台各自的机器上运行冒烟测试；在 Windows 上构建并检查原生窗口附加包。产物 `zips` 和 `shell` 保留 7 天，可在 Actions 页面下载。
+- **CI**（每次推送和 PR）：在 Ubuntu、Windows、macOS 上运行 `verify`；在 Ubuntu 上一次打出五个 zip；再在五个平台各自的机器上运行冒烟测试；在 Windows 上构建并检查原生窗口附加包和安装程序。产物 `zips`、`shell` 和 `installer` 保留 7 天，可在 Actions 页面下载。
 - **Nightly**（每天北京时间 2:00，可手动触发）：DCMTK 互通测试和十万实例规模测试。
 
 ## 项目结构
