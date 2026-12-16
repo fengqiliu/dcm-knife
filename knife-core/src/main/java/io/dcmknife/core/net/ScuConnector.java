@@ -159,7 +159,11 @@ public final class ScuConnector implements AutoCloseable {
       }
       report.tls(tlsInfo(null));
       report.failed(e);
-      if (ErrorCode.PEER_CLOSED.name().equals(report.error().code()) && trust.lastChain() != null) {
+      boolean peerClosed = ErrorCode.PEER_CLOSED.name().equals(report.error().code());
+      if (peerClosed && duringHandshake(e)) {
+        // 明文端口收到 TLS 数据后可能直接重置连接，这时得到的是 SocketException 而不是 SSLException。
+        report.failed(ErrorCode.TLS_HANDSHAKE_FAILED.toError("对方在 TLS 握手完成前断开连接"));
+      } else if (peerClosed && trust.lastChain() != null) {
         // TLS 1.3 下对方在握手完成后才校验客户端证书，不认可时直接断开，本机只看到连接被关闭。
         report.failed(ErrorCode.TLS_CLIENT_CERT_REQUIRED.toError("TLS 握手后对方立即断开连接，"
             + (tlsMaterial.keyManager() == null ? "本机没有配置客户端证书" : "对方可能不认可本机的客户端证书")));
@@ -178,6 +182,18 @@ public final class ScuConnector implements AutoCloseable {
       throw new AssociationFailure(finished, error, null);
     }
     return new Connected(as, report, capture, store);
+  }
+
+  /** 异常是否在 TLS 握手中抛出。复用会话时对方不再出示证书，所以不能只看有没有收到证书。 */
+  private static boolean duringHandshake(Throwable e) {
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      for (StackTraceElement frame : t.getStackTrace()) {
+        if (frame.getMethodName().equals("startHandshake")) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** 停止信号先于关联建立到达。 */

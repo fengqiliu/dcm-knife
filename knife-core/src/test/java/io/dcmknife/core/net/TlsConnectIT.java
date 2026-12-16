@@ -6,6 +6,9 @@ import io.dcmknife.core.config.Node;
 import io.dcmknife.core.scu.EchoService;
 import io.dcmknife.testing.TestScp;
 import io.dcmknife.testing.TestTls;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeAll;
@@ -96,6 +99,27 @@ class TlsConnectIT {
       assertThat(r.ok()).isFalse();
       assertThat(r.error().code()).isEqualTo("TLS_HANDSHAKE_FAILED");
       assertThat(r.report().tls()).isNotNull();
+    }
+  }
+
+  /** 明文端口读到 TLS 数据后可能直接重置连接，本机收到的是 SocketException 而不是 SSLException。 */
+  @Test
+  void resetDuringHandshakeIsHandshakeFailure() throws Exception {
+    try (var server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+      var peer = new Thread(() -> {
+        try (var socket = server.accept()) {
+          socket.getInputStream().read();
+          socket.setSoLinger(true, 0);
+        } catch (IOException e) {
+          // 测试结束时关闭
+        }
+      });
+      peer.setDaemon(true);
+      peer.start();
+      var r = echo(TlsMaterial.jdkDefaults(), new Node(null, "PACS", "127.0.0.1", server.getLocalPort(), false, null,
+          new Node.TlsConfig(true, false)));
+      assertThat(r.ok()).isFalse();
+      assertThat(r.error().code()).as(r.error().message()).isEqualTo("TLS_HANDSHAKE_FAILED");
     }
   }
 }
