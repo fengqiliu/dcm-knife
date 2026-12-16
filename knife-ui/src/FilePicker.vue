@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { query, request, upload } from './api.js'
 
 /**
@@ -99,6 +99,38 @@ function click(entry) {
   else emit('open', entry.path)
 }
 
+// 原生窗口外壳（knife-shell）把拖入的文件以绝对路径交给页面；普通浏览器拿不到路径，不会触发这两个事件。
+const root = ref(null)
+const dragging = ref(false)
+const accepting = () => listing.value && !busy.value && root.value.offsetParent && !root.value.closest('[inert]')
+
+function drag(event) {
+  dragging.value = event.detail.active && !!accepting()
+}
+
+async function drop(event) {
+  dragging.value = false
+  if (!accepting()) return
+  const items = event.detail.items
+  const first = items[0]
+  if (!first) return
+  if (props.multiple) {
+    emit('update:modelValue', [...new Set([...props.modelValue, ...items.map(item => item.path)])])
+    return
+  }
+  await browse(first.directory ? first.path : first.parent)
+  if (!first.directory && !props.directoryOnly) emit('open', first.path)
+}
+
+onMounted(() => {
+  window.addEventListener('dcmknife-drag', drag)
+  window.addEventListener('dcmknife-drop', drop)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('dcmknife-drag', drag)
+  window.removeEventListener('dcmknife-drop', drop)
+})
+
 defineExpose({ browse })
 
 onMounted(async () => {
@@ -112,7 +144,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section class="sheet browser" aria-label="文件浏览">
+  <section ref="root" class="sheet browser" :class="{ dragging }" aria-label="文件浏览">
     <div class="toolbar column">
       <select aria-label="起始位置" @change="browse($event.target.value)">
         <option v-for="root in roots" :key="root.path" :value="root.path">{{ root.label }}</option>
@@ -156,3 +188,7 @@ onMounted(async () => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.dragging { outline: 3px dashed var(--blue); outline-offset: -3px; }
+</style>

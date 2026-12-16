@@ -83,6 +83,42 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  shell:
+    name: native window (win-x64)
+    needs: package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            knife-shell/target
+          key: shell-${{ hashFiles('knife-shell/Cargo.lock') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: zips
+          path: dist
+      - name: Test and build
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path knife-shell/Cargo.toml
+          cargo build --release --locked --manifest-path knife-shell/Cargo.toml
+          python knife-dist/scripts/package-shell.py --out shell
+      - name: Window smoke
+        shell: bash
+        run: python -B knife-dist/scripts/shell-smoke.py dist/dcmknife-*-win-x64.zip shell/dcmknife-shell-*-win-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shell
+          path: shell/dcmknife-shell-*.zip*
+          retention-days: 7
+          if-no-files-found: error
+
   smoke:
     name: smoke (${{ matrix.platform }})
     needs: package

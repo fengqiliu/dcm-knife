@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.dcmknife.testing.TestScp;
 import java.io.ByteArrayOutputStream;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
 import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -14,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -68,7 +71,7 @@ class UiCommandTest {
         assertThat(script.find()).isTrue();
         assertThat(send(http, url, "GET", script.group(), null).body()).contains("文件检查", "/api/files/inspect", "发送", "批处理", "/api/tasks/store",
             "存储承诺", "#/commit", "/api/tasks/commit", "#/mpps", "上报 MPPS", "/api/tasks/mpps", "回连端口", "使用 DICOM TLS",
-            "模拟服务", "/api/scp/", "编辑工作列表", "/api/scp/mwl/worklist/", "诊断日志", "/api/diagnosis", "查询与获取", "/api/query/find", "/api/query/move", "/api/query/get", "C-GET", "/api/query/retry", "C-CANCEL");
+            "模拟服务", "/api/scp/", "编辑工作列表", "/api/scp/mwl/worklist/", "诊断日志", "/api/diagnosis", "查询与获取", "/api/query/find", "/api/query/move", "/api/query/get", "C-GET", "/api/query/retry", "C-CANCEL", "dcmknife-drop", "dcmknife-drag");
         assertThat(json(send(http, url, "GET", "/api/nodes", null)).size()).isZero();
 
         String node = """
@@ -118,6 +121,47 @@ class UiCommandTest {
         assertThat(exit.get(10, TimeUnit.SECONDS)).isZero();
       }
     }
+  }
+
+  /** 原生窗口外壳持有 stdin 管道：关闭管道（或外壳崩溃）时界面服务正常退出，不留下后台进程。 */
+  @Test
+  void exitsWhenStdinClosesOnlyIfAsked() throws Exception {
+    var original = System.in;
+    var stdout = new ByteArrayOutputStream();
+    try (var pipe = new PipedOutputStream(); var in = new PipedInputStream(pipe);
+        var out = new PrintStream(stdout, true, StandardCharsets.UTF_8);
+        var err = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+        var http = HttpClient.newHttpClient()) {
+      System.setIn(in);
+      var exit = new CompletableFuture<Integer>();
+      Thread ui = Thread.ofPlatform().daemon().start(() -> exit.complete(
+          Main.run(new String[]{"ui", "--no-open", "--exit-with-stdin", "--format", "json", "--home", home.toString()},
+              out, err)));
+      try {
+        long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+        while (!stdout.toString(StandardCharsets.UTF_8).contains("\n") && System.nanoTime() < deadline) {
+          Thread.sleep(20);
+        }
+        String url = CliHarness.MAPPER.readTree(stdout.toByteArray()).at("/result/url").asText();
+        pipe.write('x');
+        pipe.flush();
+        assertThat(send(http, url, "GET", "/api/activity", null).body()).isEqualTo("{\"running\":[]}");
+        String scp = CliHarness.MAPPER.writeValueAsString(
+            Map.of("aet", "STORESCP", "port", 0, "path", home.resolve("data/received").toString()));
+        assertThat(send(http, url, "POST", "/api/scp/store/start", scp).statusCode()).isEqualTo(200);
+        assertThat(json(send(http, url, "GET", "/api/activity", null)).at("/running/0").asText())
+            .isEqualTo("Storage 模拟服务");
+        assertThat(exit).isNotDone();
+        pipe.close();
+        assertThat(exit.get(10, TimeUnit.SECONDS)).isZero();
+      } finally {
+        ui.interrupt();
+      }
+    } finally {
+      System.setIn(original);
+    }
+    var capabilities = CliHarness.withHome(home).run("capabilities", "--format", "json");
+    assertThat(capabilities.stdout()).doesNotContain("--exit-with-stdin");
   }
 
   private static HttpResponse<String> send(HttpClient http, String url, String method, String path, String body)

@@ -88,6 +88,13 @@ final class TaskRegistry implements AutoCloseable {
     return result;
   }
 
+  /** 尚未结束的任务标题，供关闭窗口前提示。 */
+  List<String> running() {
+    synchronized (tasks) {
+      return tasks.values().stream().filter(t -> !t.finished()).map(t -> t.title).toList();
+    }
+  }
+
   TaskSnapshot stop(String id) {
     Task task = find(id);
     task.stop.stop();

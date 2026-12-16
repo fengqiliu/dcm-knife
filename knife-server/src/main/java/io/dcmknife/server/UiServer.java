@@ -24,6 +24,8 @@ import io.javalin.json.JavalinJackson;
 import java.io.IOException;
 import java.net.BindException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Map;
 
 /** 便携工具的 HTTP 入口。文件和网络操作由 core 执行。 */
 public final class UiServer implements AutoCloseable {
@@ -88,6 +90,11 @@ public final class UiServer implements AutoCloseable {
       files.register(cfg);
       taskApi.register(cfg);
       scps.register(cfg);
+      cfg.routes.get("/api/activity", ctx -> {
+        var running = new ArrayList<>(scps.running());
+        running.addAll(tasks.running());
+        ctx.json(Map.of("running", running));
+      });
       cfg.routes.get(NODES, ctx -> ctx.json(nodes.list()));
       cfg.routes.post(NODES, ctx -> ctx.status(201).json(nodes.add(body(ctx, Node.class), false)));
       cfg.routes.put(NODES, ctx -> ctx.json(nodes.update(body(ctx, Node.class))));

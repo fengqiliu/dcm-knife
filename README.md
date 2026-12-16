@@ -41,6 +41,8 @@ dcmknife ui --port 18080
 
 打开[本机界面](http://127.0.0.1:18080/)。默认仅监听本机，无需登录。省略 `--port` 时系统自动分配端口，以终端输出的地址为准。加 `--no-open` 可只输出地址。保持终端运行，按 `Ctrl+C` 停止服务。
 
+Windows x64 上也可以使用原生窗口：把附加包 `dcmknife-shell-<版本>-win-x64.zip` 解压到 `dcmknife.cmd` 所在目录，双击 `dcmknife-ui.exe`。支持拖入文件和目录，关闭窗口即停止服务。
+
 1. 在“节点管理”中添加测试 PACS，填写 AE Title、主机和端口，点击“Echo”测试连接。
 2. 在“发送”页选择文件或目录和目标节点。发送完成后点击“请求存储承诺 →”，当前选择会保留。
 3. 也可从顶部导航直接进入[存储承诺](http://127.0.0.1:18080/#/commit)，选择已发送的文件，核对节点后提交。页面显示交易 UID、成功数和失败数，可按实例 UID 筛选失败明细并查看关联诊断。
@@ -121,6 +123,15 @@ sh knife-dist/scripts/fetch-jdks.sh       # 下载五个平台的 JDK（用于 j
 mvn -B -ntp -Pdist -DskipTests package    # 在 knife-dist/target/ 生成五个 zip 和 .sha256
 ```
 
+原生窗口附加包在 Windows 上单独构建，需要 Rust（MSVC 工具链）和 Python 3.11+：
+
+```sh
+cargo test --locked --manifest-path knife-shell/Cargo.toml
+cargo build --release --locked --manifest-path knife-shell/Cargo.toml
+python knife-dist/scripts/package-shell.py
+python -B knife-dist/scripts/shell-smoke.py <主包 win-x64.zip> <附加包 zip>
+```
+
 发行包冒烟测试脚本位于 [`knife-dist/scripts/`](knife-dist/scripts/)。
 
 - 在仓库根目录执行 `knife-dist\scripts\smoke.cmd <zip>`（Windows）或 `sh knife-dist/scripts/smoke.sh <zip>`（Linux、macOS）检查启动器。
@@ -131,7 +142,7 @@ mvn -B -ntp -Pdist -DskipTests package    # 在 knife-dist/target/ 生成五个 
 
 ## 持续集成
 
-- **CI**（每次推送和 PR）：在 Ubuntu、Windows、macOS 上运行 `verify`；在 Ubuntu 上一次打出五个 zip；再在五个平台各自的机器上运行冒烟测试。zip 作为构建产物 `zips` 保留 7 天，可在 Actions 页面下载。
+- **CI**（每次推送和 PR）：在 Ubuntu、Windows、macOS 上运行 `verify`；在 Ubuntu 上一次打出五个 zip；再在五个平台各自的机器上运行冒烟测试；在 Windows 上构建并检查原生窗口附加包。产物 `zips` 和 `shell` 保留 7 天，可在 Actions 页面下载。
 - **Nightly**（每天北京时间 2:00，可手动触发）：DCMTK 互通测试和十万实例规模测试。
 
 ## 项目结构
@@ -142,6 +153,7 @@ mvn -B -ntp -Pdist -DskipTests package    # 在 knife-dist/target/ 生成五个 
 | `knife-server` | 界面使用的 HTTP API |
 | `knife-cli` | picocli 命令、文本与结构化输出、JSON Schema |
 | `knife-ui` | Vue 3 + Vite 界面 |
+| `knife-shell` | Windows 原生窗口外壳（Tauri，独立的 Cargo 工程） |
 | `knife-dist` | jlink 运行时、启动脚本、打包、冒烟脚本和现场使用说明 |
 
 设计、计划和验收记录在 [`docs/superpowers/`](docs/superpowers/)，贡献约定见 [`AGENTS.md`](AGENTS.md)。第三方组件及许可见 [`THIRD-PARTY-NOTICES.md`](knife-dist/docs/THIRD-PARTY-NOTICES.md)。
