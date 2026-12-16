@@ -50,36 +50,41 @@ def powershell(command):
                           check=True, capture_output=True, encoding="utf-8").stdout.strip()
 
 
+def check_window(home):
+    """启动 home 中的外壳，等界面显示后关闭窗口，检查外壳正常退出、本机服务停止。"""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    port = free_port()
+    api = f"http://127.0.0.1:{port}/api/activity"
+    shell = subprocess.Popen([home / "dcmknife-ui.exe", "--port", str(port)], cwd=home.parent)
+    try:
+        def shown():
+            assert shell.poll() is None, f"外壳提前退出：{shell.returncode}"
+            return powershell(f"(Get-Process -Id {shell.pid}).MainWindowTitle") == TITLE
+
+        wait(60, shown, "界面显示")
+        assert json.load(opener.open(api, timeout=5)) == {"running": []}
+        assert powershell(f"(Get-Process -Id {shell.pid}).CloseMainWindow()") == "True"
+        assert shell.wait(30) == 0, f"外壳退出码 {shell.returncode}"
+        try:
+            opener.open(api, timeout=3)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("关闭窗口后本机服务仍在运行")
+    finally:
+        # 外壳退出时 stdin 管道关闭，后端随之退出
+        if shell.poll() is None:
+            shell.kill()
+            time.sleep(3)
+
+
 def main():
     main_zip, shell_zip = (pathlib.Path(arg).resolve() for arg in sys.argv[1:3])
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with tempfile.TemporaryDirectory(prefix="dk-shell-", ignore_cleanup_errors=True) as work:
         unpack(main_zip, work)
         home = next(pathlib.Path(work).glob("dcmknife-*"))
         unpack(shell_zip, home)
-        port = free_port()
-        api = f"http://127.0.0.1:{port}/api/activity"
-        shell = subprocess.Popen([home / "dcmknife-ui.exe", "--port", str(port)], cwd=work)
-        try:
-            def shown():
-                assert shell.poll() is None, f"外壳提前退出：{shell.returncode}"
-                return powershell(f"(Get-Process -Id {shell.pid}).MainWindowTitle") == TITLE
-
-            wait(60, shown, "界面显示")
-            assert json.load(opener.open(api, timeout=5)) == {"running": []}
-            assert powershell(f"(Get-Process -Id {shell.pid}).CloseMainWindow()") == "True"
-            assert shell.wait(30) == 0, f"外壳退出码 {shell.returncode}"
-            try:
-                opener.open(api, timeout=3)
-            except OSError:
-                pass
-            else:
-                raise AssertionError("关闭窗口后本机服务仍在运行")
-        finally:
-            # 外壳退出时 stdin 管道关闭，后端随之退出
-            if shell.poll() is None:
-                shell.kill()
-                time.sleep(3)
+        check_window(home)
     print("SHELL SMOKE OK")
 
 

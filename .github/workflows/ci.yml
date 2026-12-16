@@ -112,10 +112,25 @@ jobs:
       - name: Window smoke
         shell: bash
         run: python -B knife-dist/scripts/shell-smoke.py dist/dcmknife-*-win-x64.zip shell/dcmknife-shell-*-win-x64.zip
+      # Not every Windows runner image ships NSIS; the packaging script also looks in Program Files.
+      - name: Build installer
+        shell: bash
+        run: |
+          command -v makensis || [ -f "/c/Program Files (x86)/NSIS/makensis.exe" ] || choco install nsis -y --no-progress
+          python knife-dist/scripts/package-installer.py dist/dcmknife-*-win-x64.zip shell/dcmknife-shell-*-win-x64.zip --out installer
+      - name: Installer smoke
+        shell: bash
+        run: python -B knife-dist/scripts/installer-smoke.py installer/dcmknife-setup-*-win-x64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: shell
           path: shell/dcmknife-shell-*.zip*
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: installer/dcmknife-setup-*.exe*
           retention-days: 7
           if-no-files-found: error
 
