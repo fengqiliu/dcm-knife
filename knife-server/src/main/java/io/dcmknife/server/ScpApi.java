@@ -30,6 +30,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -98,6 +99,15 @@ final class ScpApi implements AutoCloseable {
       cfg.routes.post(base + "/stop", ctx -> ctx.json(listener.stop()));
     }
     cfg.routes.post("/api/scp/qr/reindex", ctx -> ctx.json(qr.reindex(UiServer.body(ctx, Reindex.class).path())));
+  }
+
+  /** 正在运行或索引的模拟服务名称，供关闭窗口前提示。 */
+  List<String> running() {
+    var names = new ArrayList<String>();
+    if (storage.working()) names.add("Storage 模拟服务");
+    if (mwl.working()) names.add("MWL 模拟服务");
+    if (qr.working()) names.add("QR 模拟服务");
+    return names;
   }
 
   /** 首次使用时打开索引库，界面启动不因索引库问题失败。 */
@@ -370,6 +380,10 @@ final class ScpApi implements AutoCloseable {
 
     private synchronized boolean isClosed() {
       return closed;
+    }
+
+    synchronized boolean working() {
+      return active != null || busy();
     }
 
     private boolean busy() {
