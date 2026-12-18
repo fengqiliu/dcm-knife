@@ -8,6 +8,7 @@ const MODES = [
   { key: 'edit', label: '批量修改' },
   { key: 'anon', label: '脱敏' },
   { key: 'charset-fix', label: '字符集修复' },
+  { key: 'transcode', label: 'JPEG XL 无损压缩' },
   { key: 'gen', label: '生成测试数据' },
 ]
 const SOURCES = ['GB18030', 'GBK', 'ISO 2022 IR 58', 'ISO_IR 192', 'ISO_IR 100']
@@ -34,7 +35,7 @@ const fileTemplate = ref('')
 const output = ref('')
 const generation = ref({ studies: 1, series: 1, instances: 1, patientId: 'TEST{n}', patientName: 'TEST^{n}' })
 const count = computed(() => generation.value.studies * generation.value.series * generation.value.instances)
-const canInPlace = computed(() => !generating.value && mode.value !== 'anon')
+const canInPlace = computed(() => !generating.value && mode.value !== 'anon' && mode.value !== 'transcode')
 
 watch(inputs, value => {
   if (outputTouched.value || !value.length) return
@@ -59,6 +60,7 @@ function body() {
     return { inputs: inputs.value, sets: s, deletes: deletes.value.map(d => d.trim()).filter(Boolean), ...target }
   }
   if (mode.value === 'anon') return { inputs: inputs.value, outputDir: outputDir.value.trim(), ...anon.value }
+  if (mode.value === 'transcode') return { inputs: inputs.value, outputDir: outputDir.value.trim(), to: 'jxl-lossless' }
   return { inputs: inputs.value, from: fixFrom.value, to: fixTo.value, ...target }
 }
 
@@ -84,7 +86,7 @@ onMounted(() => refresh().catch(error => { problem.value = error }))
     <div class="heading">
       <div>
         <h1>批处理</h1>
-        <p>批量修改 tag、脱敏、修复字符集，或从内置图案与文件模板生成测试影像。</p>
+        <p>批量修改 tag、脱敏、修复字符集、无损压缩为 JPEG XL，或从内置图案与文件模板生成测试影像。</p>
       </div>
     </div>
     <div class="workbench">
@@ -146,6 +148,7 @@ onMounted(() => refresh().catch(error => { problem.value = error }))
               <label class="check"><input v-model="anon.keepPrivate" type="checkbox"> 保留私有 tag</label>
               <p class="muted">按 DICOM PS3.15 附录 E 基础脱敏配置处理。映射表单独保存，含原始患者信息。</p>
             </template>
+            <p v-else-if="mode === 'transcode'" class="muted">压缩后逐帧核对像素，一致才写出。原文件不变，实例 UID 保留。已是 JPEG XL、可能有损或没有像素的文件会跳过。</p>
             <template v-else>
               <label>实际编码<select v-model="fixFrom"><option v-for="c in SOURCES" :key="c">{{ c }}</option></select></label>
               <label>写成<select v-model="fixTo"><option v-for="t in TARGETS" :key="t.value" :value="t.value">{{ t.label }}</option></select></label>

@@ -428,6 +428,29 @@ class TaskApiTest {
     }
   }
 
+  /** 测试类路径上没有编解码库：建任务之前就要报错。 */
+  @Test
+  void transcodeWithoutCodecCreatesNoTask() throws Exception {
+    Path dir = cts("in", 1);
+
+    var response = post("/api/tasks/transcode", Map.of("inputs", List.of(dir.toString()),
+        "outputDir", data.resolve("jxl").toString(), "to", "jxl-lossless"));
+
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(422);
+    assertThat(json(response).path("code").asText()).isEqualTo("CODEC_UNAVAILABLE");
+    assertThat(http.send(HttpRequest.newBuilder(URI.create(server.url() + "/api/tasks")).build(),
+        HttpResponse.BodyHandlers.ofString()).body()).isEqualTo("[]");
+    assertThat(data.resolve("jxl")).doesNotExist();
+  }
+
+  @Test
+  void transcodeRequiresOutputDir() throws Exception {
+    var response = post("/api/tasks/transcode", Map.of("inputs", List.of(cts("in", 1).toString()),
+        "to", "jxl-lossless"));
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(json(response).path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+  }
+
   @Test
   void charsetFixBatch() throws Exception {
     for (String name : List.of("a.dcm", "b.dcm")) {

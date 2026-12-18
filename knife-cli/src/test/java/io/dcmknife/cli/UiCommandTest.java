@@ -71,7 +71,8 @@ class UiCommandTest {
         assertThat(script.find()).isTrue();
         assertThat(send(http, url, "GET", script.group(), null).body()).contains("文件检查", "/api/files/inspect", "发送", "批处理", "/api/tasks/store",
             "存储承诺", "#/commit", "/api/tasks/commit", "#/mpps", "上报 MPPS", "/api/tasks/mpps", "回连端口", "使用 DICOM TLS",
-            "模拟服务", "/api/scp/", "编辑工作列表", "/api/scp/mwl/worklist/", "诊断日志", "/api/diagnosis", "查询与获取", "/api/query/find", "/api/query/move", "/api/query/get", "C-GET", "/api/query/retry", "C-CANCEL", "dcmknife-drop", "dcmknife-drag");
+            "模拟服务", "/api/scp/", "编辑工作列表", "/api/scp/mwl/worklist/", "诊断日志", "/api/diagnosis", "查询与获取", "/api/query/find", "/api/query/move", "/api/query/get", "C-GET", "/api/query/retry", "C-CANCEL", "dcmknife-drop", "dcmknife-drag",
+            "JPEG XL 无损压缩", "jxl-lossless");
         assertThat(json(send(http, url, "GET", "/api/nodes", null)).size()).isZero();
 
         String node = """
