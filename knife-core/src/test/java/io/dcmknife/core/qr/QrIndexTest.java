@@ -59,16 +59,18 @@ class QrIndexTest {
 
   @Test
   void directoryVanishingDuringWalkIsSkipped() throws Exception {
+    // 目录的遍历顺序由文件系统决定（ext4 不按名称）：a、b 各放满一批，第一批提交时必有一个尚未进入
+    Path a = root.resolve("a");
+    Path b = root.resolve("b");
     for (int i = 0; i < QrIndex.BATCH; i++) {
-      TestDicom.ct().write(root.resolve("a/" + i + ".dcm"));
+      TestDicom.ct().write(a.resolve(i + ".dcm"));
+      TestDicom.ct().write(b.resolve(i + ".dcm"));
     }
-    Path gone = root.resolve("b");
-    TestDicom.ct().write(gone.resolve("x.dcm"));
     TestDicom.ct().write(root.resolve("c/y.dcm"));
 
     IndexProgress result = index.sync(root, p -> {
-      if (!p.done() && Files.exists(gone)) {
-        deleteTree(gone); // 第一批提交时删除尚未进入的目录 b
+      if (!p.done() && Files.exists(a) && Files.exists(b)) {
+        deleteTree(index.count(a) == 0 ? a : b); // 删除索引中还没有记录的那个，即尚未进入的目录
       }
     }, () -> false);
 
