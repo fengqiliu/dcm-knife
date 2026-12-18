@@ -240,7 +240,7 @@ class QrIndexTest {
     }, () -> false);
 
     assertThat(duringSync).hasSize(2).containsOnly(0);
-    assertThat(autoCheckpoint()).isEqualTo(1_000);
+    assertThat(autoCheckpoint()).isEqualTo(10_000);
     assertThat(Files.size(Path.of(index.file() + "-wal"))).isZero();
   }
 
@@ -253,8 +253,27 @@ class QrIndexTest {
     var partial = index.sync(root, p -> {}, () -> checks.incrementAndGet() > 2);
 
     assertThat(partial.done()).isFalse();
-    assertThat(autoCheckpoint()).isEqualTo(1_000);
+    assertThat(autoCheckpoint()).isEqualTo(10_000);
     assertThat(Files.size(Path.of(index.file() + "-wal"))).isZero();
+  }
+
+  /** 逐个收图时，WAL 超过 SQLite 默认的 1000 页也不写回主库：频繁检查点在机械硬盘上会拖慢每次接收。 */
+  @Test
+  void putsBeyondTheDefaultThresholdDoNotCheckpoint() throws Exception {
+    index.sync(root, p -> {}, () -> false); // 先截断 WAL，主库大小从此固定
+    long before = Files.size(index.file());
+    for (int i = 0; i < 400; i++) {
+      index.put(root, TestDicom.ct().write(root.resolve(i + ".dcm")));
+    }
+
+    assertThat(Files.size(Path.of(index.file() + "-wal"))).as("WAL 字节数").isGreaterThan(1_000 * 4_096 * 3 / 2);
+    assertThat(Files.size(index.file())).as("主库字节数").isEqualTo(before);
+    assertThat(index.count(root)).isEqualTo(400);
+
+    index.close();
+    assertThat(Path.of(index.file() + "-wal")).doesNotExist();
+    index = QrIndex.open(index.file());
+    assertThat(index.count(root)).isEqualTo(400);
   }
 
   private int autoCheckpoint() {

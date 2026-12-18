@@ -38,8 +38,11 @@ import org.slf4j.LoggerFactory;
 public final class QrIndex implements AutoCloseable {
   private static final Logger LOG = LoggerFactory.getLogger(QrIndex.class);
   static final int BATCH = 500;
-  /** SQLite 默认的自动检查点页数。 */
-  private static final int AUTO_CHECKPOINT = 1000;
+  /**
+   * 自动检查点页数（WAL 约 40 MB）。SQLite 默认 1000 页：逐个收图时每隔一百多个文件就要写回随机页并 fsync，
+   * 在机械硬盘上成为接收的主要耗时。提交本身不变，写入后立即可查；断电最多丢失最近的记录，重新同步即可补齐。
+   */
+  private static final int AUTO_CHECKPOINT = 10_000;
   private static final String SCHEMA = "2";
 
   private final Path file;
@@ -67,6 +70,7 @@ public final class QrIndex implements AutoCloseable {
         st.execute("PRAGMA busy_timeout=5000");
         st.execute("PRAGMA journal_mode=WAL");
         st.execute("PRAGMA synchronous=NORMAL");
+        st.execute("PRAGMA wal_autocheckpoint=" + AUTO_CHECKPOINT);
         st.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)");
         String version = null;
         try (var rs = st.executeQuery("SELECT value FROM meta WHERE key='schema'")) {
@@ -133,7 +137,7 @@ public final class QrIndex implements AutoCloseable {
     return result;
   }
 
-  /** 恢复默认的自动检查点并把 WAL 写回主库；被其他进程的读事务挡住时只记日志，留给下一次检查点。 */
+  /** 恢复自动检查点并把 WAL 写回主库；被其他进程的读事务挡住时只记日志，留给下一次检查点。 */
   private void checkpoint() {
     try {
       withLock(c -> {
