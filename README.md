@@ -23,8 +23,7 @@ dcm-knife 是面向 RIS/PACS 实施工程师的 DICOM 调试工具。可通过�
 | `win-x64` | Windows 10/11 x64 |
 | `linux-x64` | Linux x86_64 |
 | `linux-aarch64` | Linux ARM64（如鲲鹏、飞腾服务器） |
-| `mac-x64` | macOS Intel |
-| `mac-aarch64` | macOS Apple 芯片 |
+| `mac-aarch64` | macOS Apple 芯片（不提供 Intel 版） |
 
 macOS 包未经 Apple 公证，首次运行前在解压目录执行 `xattr -dr com.apple.quarantine .`。英文等非中文 Windows 请解压到只含英文字母、数字和空格的路径。
 
@@ -121,8 +120,8 @@ claude mcp add dcmknife -- "C:\dcmknife\dcmknife.cmd" mcp --root "D:\DICOM-Test"
 
 ```sh
 mvn -B -ntp verify                        # 构建并运行单元测试和集成测试
-sh knife-dist/scripts/fetch-jdks.sh       # 下载五个平台的 JDK（用于 jlink）
-mvn -B -ntp -Pdist -DskipTests package    # 在 knife-dist/target/ 生成五个 zip 和 .sha256
+sh knife-dist/scripts/fetch-jdks.sh       # 下载四个平台的 JDK（用于 jlink）
+mvn -B -ntp -Pdist -DskipTests package    # 在 knife-dist/target/ 生成四个 zip 和 .sha256
 ```
 
 原生窗口附加包在 Windows 上单独构建，需要 Rust（MSVC 工具链）和 Python 3.11+：
@@ -151,7 +150,7 @@ python -B knife-dist/scripts/installer-smoke.py <dcmknife-setup exe>    # 会短
 
 ## 持续集成
 
-- **CI**（每次推送和 PR）：在 Ubuntu、Windows、macOS 上运行 `verify`；在 Ubuntu 上一次打出五个 zip；再在五个平台各自的机器上运行冒烟测试；在 Windows 上构建并检查原生窗口附加包和安装程序。产物 `zips`、`shell` 和 `installer` 保留 7 天，可在 Actions 页面下载。
+- **CI**（每次推送和 PR）：在 Ubuntu、Windows、macOS 上运行 `verify`；在 Ubuntu 上一次打出四个 zip；再在四个平台各自的机器上运行冒烟测试；在 Windows 上构建并检查原生窗口附加包和安装程序。产物 `zips`、`shell` 和 `installer` 保留 7 天，可在 Actions 页面下载。
 - **Nightly**（每天北京时间 2:00，可手动触发）：DCMTK 互通测试和十万实例规模测试。
 
 ## 项目结构

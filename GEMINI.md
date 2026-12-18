@@ -47,7 +47,7 @@ mvn -pl knife-cli -am test -Dtest=OutputContractTest -Dsurefire.failIfNoSpecifie
 # 仅构建前端资源
 npm --prefix knife-ui run build
 
-# 打包五平台便携 ZIP（需先准备 JDK）
+# 打包四平台便携 ZIP（需先准备 JDK）
 sh knife-dist/scripts/fetch-jdks.sh
 mvn -B -ntp -Pdist -DskipTests package
 ```

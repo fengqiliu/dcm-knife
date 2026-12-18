@@ -14,7 +14,7 @@ mvn -pl knife-cli -am test -Dtest=OutputContractTest -Dsurefire.failIfNoSpecifie
 mvn -pl knife-core verify -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=MppsClientIT  # one integration test, no unit tests
 mvn -pl knife-core verify -Pscale -Dit.test=StoreScaleIT            # 100k-file scale test
 mvn -pl knife-cli -am verify -Pinterop -Dit.test=DcmtkInteropIT     # needs DCMTK_BIN (and DCMTK_WLM_DIR for worklist)
-sh knife-dist/scripts/fetch-jdks.sh && mvn -B -ntp -Pdist -DskipTests package   # five platform ZIPs in knife-dist/target/
+sh knife-dist/scripts/fetch-jdks.sh && mvn -B -ntp -Pdist -DskipTests package   # four platform ZIPs in knife-dist/target/
 ```
 
 - `knife-server` runs `npm ci` and `vite build` from `knife-ui/` during `generate-resources`, writing the UI into `knife-server`'s classpath under `web/`. Any build touching `knife-server` or downstream therefore needs Node/npm.

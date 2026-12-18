@@ -1,6 +1,6 @@
 name: CI
 
-# Every push and pull request: test on three operating systems, build the five portable ZIPs once,
+# Every push and pull request: test on three operating systems, build the four portable ZIPs once,
 # then run each ZIP on a real machine of its own platform. Nothing is published; the ZIPs stay
 # available as the "zips" build artifact for seven days.
 
@@ -145,7 +145,6 @@ jobs:
           - { os: windows-latest, platform: win-x64 }
           - { os: ubuntu-latest, platform: linux-x64 }
           - { os: ubuntu-24.04-arm, platform: linux-aarch64 }
-          - { os: macos-15-intel, platform: mac-x64 }
           - { os: macos-latest, platform: mac-aarch64 }
     steps:
       - uses: actions/checkout@v4

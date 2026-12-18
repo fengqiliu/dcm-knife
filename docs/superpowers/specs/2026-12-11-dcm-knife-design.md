@@ -24,7 +24,7 @@ dcm-knife 是一把面向 **RIS/PACS 对接调试** 的 DICOM 瑞士军刀。主
 4. **SCP（服务端模拟）**：Storage SCP（收图落盘）、MWL SCP（由 JSON/CSV 数据驱动）、Query/Retrieve SCP（基于本地目录建索引，支持 C-FIND/C-MOVE/C-GET）。
 5. **协商诊断**：每次关联都输出可读的诊断报告（见 §5.4），并附中文原因解释和排查建议。
 6. **轻量界面**：在浏览器窗口中提供以上所有功能的表单化操作和缩略图预览。
-7. **跨平台、解压即用**：Windows 10/11 x64、macOS（x64 与 Apple 芯片）、Linux x64 与 ARM64，每个平台一个 zip，内带 Java 运行环境。
+7. **跨平台、解压即用**：Windows 10/11 x64、macOS（Apple 芯片；Intel 包已于 2026-12-18 移除）、Linux x64 与 ARM64，每个平台一个 zip，内带 Java 运行环境。
 8. **可被 Agent 调用的 CLI**：所有功能都能以非交互方式运行，输出稳定、机器可读的 JSON，方便后续由 AI Agent 或脚本自动调用（见 §5.12）。
 
 ### 分阶段交付（已确认）
@@ -225,13 +225,13 @@ dcmknife-<版本>-<平台>/
 ### 5.10 构建与发布
 
 - 前端用 Vite 构建，产物打进 jar。
-- jlink 可以用目标平台的 jmods 交叉生成运行环境，因此一台构建机就能产出 5 个平台的 zip。目标平台为 win-x64、linux-x64、linux-aarch64、mac-x64、mac-aarch64。各平台的原生库（OpenCV）按平台分别放入。
+- jlink 可以用目标平台的 jmods 交叉生成运行环境，因此一台构建机就能产出 4 个平台的 zip。目标平台为 win-x64、linux-x64、linux-aarch64、mac-aarch64（mac-x64 已于 2026-12-18 移除）。各平台的原生库（OpenCV）按平台分别放入。
 - 每个 zip 附带 SHA-256 校验和与一份中文的《现场使用说明》（含 macOS 解除隔离命令）。
 - CI 平台由团队按现有基础设施决定。
 
 ### 5.11 规模（1,000–100,000 个文件）
 
-- **QR 索引**：使用 SQLite（xerial `sqlite-jdbc`），数据库文件为 `data/index.db`。好处是工程师可以直接用 sqlite3 或 DB Browser 打开排查，Agent 也能直接查询。`sqlite-jdbc` 的 jar 里已经带了全部 5 个目标平台的原生库，但默认会解压到系统临时目录，现场机器上可能被权限策略或杀毒软件拦截。因此打包时按平台把原生库预先放进 `lib/native/`，启动时通过 `org.sqlite.lib.path` 指向这个目录，运行期不写临时目录。使用 WAL 模式，以支持 Storage SCP 写入时同时被查询。增量更新：按文件路径、大小和修改时间判断变化，只重新解析有变化的文件。解析时只读文件头，跳过像素数据。Storage SCP 收到新文件后同步写入索引。
+- **QR 索引**：使用 SQLite（xerial `sqlite-jdbc`），数据库文件为 `data/index.db`。好处是工程师可以直接用 sqlite3 或 DB Browser 打开排查，Agent 也能直接查询。`sqlite-jdbc` 的 jar 里已经带了全部目标平台的原生库，但默认会解压到系统临时目录，现场机器上可能被权限策略或杀毒软件拦截。因此打包时按平台把原生库预先放进 `lib/native/`，启动时通过 `org.sqlite.lib.path` 指向这个目录，运行期不写临时目录。使用 WAL 模式，以支持 Storage SCP 写入时同时被查询。增量更新：按文件路径、大小和修改时间判断变化，只重新解析有变化的文件。解析时只读文件头，跳过像素数据。Storage SCP 收到新文件后同步写入索引。
 - **批量发送**：
   - 支持多个关联并发，`--parallel N`，默认 1，避免压垮现场 PACS。
   - 每次批量任务都在 `data/jobs/` 下记录逐文件结果，`store --resume <任务号>` 只重发失败和未发送的文件。
