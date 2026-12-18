@@ -176,6 +176,14 @@ class AllCommandsContractTest {
         "batch", 0));
     l.add(new Invocation("anon no output", "anon", a("anon", dir, "--format", "json"), null, 2));
 
+    // 编解码库只在发行包中，这里覆盖缺库和参数错误；成功结果由 phase3-smoke.py --codecs 检查
+    l.add(new Invocation("transcode no codec", "transcode", a("transcode", dir, "--to", "jxl-lossless",
+        "-o", out("jxl"), "--format", "json"), null, 2));
+    l.add(new Invocation("transcode no codec jsonl", "transcode", a("transcode", dir, "--to", "jxl-lossless",
+        "-o", out("jxl"), "--format", "jsonl"), "batch", 2));
+    l.add(new Invocation("transcode no output", "transcode", a("transcode", dir, "--to", "jxl-lossless",
+        "--format", "json"), null, 2));
+
     l.add(new Invocation("echo ok", "echo", a("echo", echoNode, "--format", "json"), null, 0));
     l.add(new Invocation("echo refused", "echo", a("echo", "X@127.0.0.1:" + closed, "--connect-timeout", "2",
         "--format", "json"), null, 1));
@@ -293,7 +301,8 @@ class AllCommandsContractTest {
     var invocations = invocations();
     for (String c : commands) {
       // ui 和 mcp 是长期运行的命令：UiCommandTest、McpIT 在独立生命周期内验证成功契约。
-      if (!"ui".equals(c) && !"mcp".equals(c)) {
+      // transcode 需要发行包中的编解码库：成功结果由 phase3-smoke.py --codecs 验证，schema 见 TranscodeCommandTest。
+      if (!"ui".equals(c) && !"mcp".equals(c) && !"transcode".equals(c)) {
         assertThat(invocations).as("命令 %s 的成功调用", c)
             .anyMatch(i -> i.command().equals(c) && i.expectedExit() == 0);
       }

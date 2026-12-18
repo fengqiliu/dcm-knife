@@ -4,7 +4,7 @@ import io.dcmknife.core.result.BatchSummary;
 import io.dcmknife.core.result.CommandResult;
 import io.dcmknife.core.result.ErrorCode;
 
-/** 批量命令（edit、anon、charset fix）统一的结果映射：有失败时为 PARTIAL_FAILURE（退出码 1），只有跳过不算失败。 */
+/** 批量命令（edit、anon、transcode、charset fix）统一的结果映射：有失败时为 PARTIAL_FAILURE（退出码 1），只有跳过不算失败。 */
 public final class BatchResults {
   private BatchResults() {}
 
