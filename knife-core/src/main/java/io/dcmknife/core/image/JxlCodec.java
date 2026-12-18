@@ -18,6 +18,7 @@ import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.UID;
 import org.dcm4che3.data.VR;
 import org.dcm4che3.imageio.codec.Transcoder;
+import org.dcm4che3.imageio.codec.TransferSyntaxType;
 import org.dcm4che3.io.DicomInputStream;
 import org.dcm4che3.io.DicomOutputStream;
 
@@ -40,6 +41,7 @@ final class JxlCodec implements LosslessCodec {
       try (OutputStream out = Files.newOutputStream(compressed)) {
         compress(source, out);
       }
+      finish(compressed);
       if (!samePixels(source, compressed)) {
         throw new KnifeException(ErrorCode.CODEC_UNAVAILABLE, "自检时还原的像素不一致");
       }
@@ -55,18 +57,27 @@ final class JxlCodec implements LosslessCodec {
 
   @Override
   public void compress(Path source, OutputStream out) throws IOException {
-    Path temp = tempFile();
-    try {
-      try (Transcoder transcoder = new Transcoder(source.toFile())) {
-        transcoder.setIncludeFileMetaInformation(true);
-        transcoder.setDestinationTransferSyntax(UID.JPEGXLLossless);
-        transcoder.transcode((t, dataset) -> Files.newOutputStream(temp));
-      }
-      labelRgb(temp);
-      Files.copy(temp, out);
-    } finally {
-      deleteQuietly(temp);
+    // 直接写到调用方的临时文件，不经过系统临时目录：被中断时不会把患者信息留在用户不知道的地方
+    try (Transcoder transcoder = new Transcoder(source.toFile())) {
+      transcoder.setIncludeFileMetaInformation(true);
+      transcoder.setDestinationTransferSyntax(UID.JPEGXLLossless);
+      transcoder.setCloseOutputStream(false);
+      transcoder.transcode((t, dataset) -> out);
     }
+  }
+
+  @Override
+  public void finish(Path compressed) throws IOException {
+    labelRgb(compressed);
+  }
+
+  /** RLE、HTJ2K 的解码器不在发行包中；Deflated 文件不能随机访问，dcm4che 的图像解码器读不了。 */
+  @Override
+  public boolean canDecode(String tsuid) {
+    if (UID.DeflatedExplicitVRLittleEndian.equals(tsuid)) {
+      return false;
+    }
+    return TransferSyntaxType.forUID(tsuid) == TransferSyntaxType.NATIVE || ThumbnailService.canDecode(tsuid);
   }
 
   /**

@@ -9,8 +9,14 @@ interface LosslessCodec {
   /** 编解码库不可用时抛 {@code CODEC_UNAVAILABLE}。 */
   void checkAvailable();
 
-  /** 把 {@code source} 的像素数据压缩后，连同其余属性写成完整的 DICOM 文件。 */
+  /** 本机能否解码这种传输语法的源文件。 */
+  boolean canDecode(String tsuid);
+
+  /** 把 {@code source} 的像素数据压缩后，连同其余属性写成完整的 DICOM 文件。不关闭 {@code out}。 */
   void compress(Path source, OutputStream out) throws IOException;
+
+  /** {@link #compress} 的输出写完后、核对之前调用，原位修正其中不对的标签。 */
+  void finish(Path compressed) throws IOException;
 
   /** 两个文件解码后的全部帧是否逐像素相同。 */
   boolean samePixels(Path source, Path compressed) throws IOException;

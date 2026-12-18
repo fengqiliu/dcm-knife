@@ -22,7 +22,8 @@ import org.dcm4che3.io.DicomInputStream;
 /**
  * 把 DICOM 文件无损压缩为 JPEG XL，写到新目录。每个文件压缩后立即解码核对，全部帧一致才写出；保留 SOP Instance UID。
  *
- * <p>没有像素数据、已是 JPEG XL 或可能有损的文件跳过；调色板、YBR、1 位、32 位等不能保证还原的像素格式记为失败。
+ * <p>没有像素数据、已是 JPEG XL 或可能有损的文件跳过；本机解码不了的传输语法，以及调色板、YBR、1 位、32 位等
+ * 不能保证还原的像素格式记为失败。
  */
 public final class TranscodeService {
   /** {@code --to} 目前唯一的取值。 */
@@ -84,21 +85,41 @@ public final class TranscodeService {
         if (!LOSSLESS.contains(ts)) {
           return Optional.of(ErrorCode.SOURCE_NOT_LOSSLESS.toError(UID.nameOf(ts) + "（" + ts + "）"));
         }
+        if (!codec.canDecode(ts)) {
+          throw new KnifeException(ErrorCode.SOURCE_SYNTAX_UNSUPPORTED, UID.nameOf(ts) + "（" + ts + "）");
+        }
         checkPixels(header);
         return Optional.empty();
       }
     }
 
     @Override
-    public void write(Path file, OutputStream out) throws IOException {
-      codec.compress(file, out);
+    public void write(Path file, OutputStream out) {
+      try {
+        codec.compress(file, out);
+      } catch (IOException | RuntimeException e) {
+        throw failed(e);
+      }
     }
 
     @Override
-    public void verify(Path file, Path written) throws IOException {
-      if (!codec.samePixels(file, written)) {
+    public void verify(Path file, Path written) {
+      boolean same;
+      try {
+        codec.finish(written);
+        same = codec.samePixels(file, written);
+      } catch (IOException | RuntimeException e) {
+        throw failed(e);
+      }
+      if (!same) {
         throw new KnifeException(ErrorCode.PIXEL_VERIFY_FAILED, null);
       }
+    }
+
+    /** 编解码库对不支持的图像常抛没有说明的 EOFException，不能当成磁盘读写错误。 */
+    private static KnifeException failed(Exception e) {
+      return new KnifeException(ErrorCode.TRANSCODE_FAILED,
+          e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), e);
     }
   }
 

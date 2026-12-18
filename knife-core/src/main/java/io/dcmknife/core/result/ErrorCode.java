@@ -56,7 +56,9 @@ public enum ErrorCode {
   ALREADY_JPEG_XL(1, "文件已是 JPEG XL 格式，已跳过", "不需要再次压缩"),
   SOURCE_NOT_LOSSLESS(1, "源文件可能是有损压缩，已跳过", "请使用未压缩或无损压缩的原始文件"),
   PIXEL_FORMAT_UNSUPPORTED(1, "不支持无损压缩这种像素格式", "目前支持 8 或 16 位的灰度图和 RGB 彩色图"),
-  PIXEL_VERIFY_FAILED(1, "压缩后还原的像素与原图不一致，没有写出文件", "请保留原始文件，并把该文件的像素参数反馈给开发者");
+  PIXEL_VERIFY_FAILED(1, "压缩后还原的像素与原图不一致，没有写出文件", "请保留原始文件，并把该文件的像素参数反馈给开发者"),
+  SOURCE_SYNTAX_UNSUPPORTED(1, "无法解码源文件的传输语法", "请先用其他工具解压为未压缩格式，再重新运行"),
+  TRANSCODE_FAILED(1, "无法压缩或核对该文件", "检查磁盘空间和文件是否完整；都正常时，可能是编解码库不支持该图像的尺寸或格式");
 
   private final int exitCode;
   private final String message;

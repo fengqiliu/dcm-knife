@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
+import org.dcm4che3.data.UID;
 import org.dcm4che3.data.VR;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,6 +28,17 @@ class JxlCodecTest {
       assertThatThrownBy(() -> new JxlCodec().checkAvailable()).isInstanceOfSatisfying(KnifeException.class,
           e -> assertThat(e.code()).isEqualTo(ErrorCode.CODEC_UNAVAILABLE));
     }
+  }
+
+  /** RLE 解码器不在发行包中；Deflated 文件无法随机访问，核对时读不出像素。 */
+  @Test
+  void knowsWhichSourcesCannotBeDecoded() {
+    assertThat(codec.canDecode(UID.ExplicitVRLittleEndian)).isTrue();
+    assertThat(codec.canDecode(UID.ImplicitVRLittleEndian)).isTrue();
+    assertThat(codec.canDecode(UID.ExplicitVRBigEndian)).isTrue();
+    assertThat(codec.canDecode(UID.RLELossless)).isFalse();
+    assertThat(codec.canDecode(UID.DeflatedExplicitVRLittleEndian)).isFalse();
+    assertThat(codec.canDecode("1.2.840.10008.1.2.4.201")).isFalse();
   }
 
   @Test

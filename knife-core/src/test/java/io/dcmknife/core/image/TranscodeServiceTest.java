@@ -39,6 +39,9 @@ class TranscodeServiceTest {
   private static final class FakeCodec implements LosslessCodec {
     boolean available = true;
     boolean same = true;
+    String undecodable;
+    IOException failure;
+    Path finished;
 
     @Override
     public void checkAvailable() {
@@ -48,12 +51,26 @@ class TranscodeServiceTest {
     }
 
     @Override
+    public boolean canDecode(String tsuid) {
+      return !tsuid.equals(undecodable);
+    }
+
+    @Override
     public void compress(Path source, OutputStream out) throws IOException {
+      if (failure != null) {
+        throw failure;
+      }
       Files.copy(source, out);
     }
 
     @Override
+    public void finish(Path compressed) {
+      finished = compressed;
+    }
+
+    @Override
     public boolean samePixels(Path source, Path compressed) {
+      assertThat(finished).as("先收尾再核对").isEqualTo(compressed);
       return same;
     }
   }
@@ -151,6 +168,32 @@ class TranscodeServiceTest {
     d.attributes().setInt(Tag.BitsAllocated, VR.US, bits);
     d.attributes().setInt(Tag.PixelRepresentation, VR.US, signed);
     return d;
+  }
+
+  @Test
+  void undecodableSourceFailsWithClearReason() {
+    encapsulated(UID.RLELossless);
+    codec.undecodable = UID.RLELossless;
+    BatchSummary s = run();
+    assertFailed(s, ErrorCode.SOURCE_SYNTAX_UNSUPPORTED);
+    assertThat(s.failures().getFirst().message()).contains(UID.RLELossless);
+  }
+
+  /** 解码器对个别文件抛出的 EOFException 等，不能报成磁盘读写错误。 */
+  @Test
+  void codecFailureIsNotReportedAsDiskError() {
+    TestDicom.ct().write(dir.resolve("in/a.dcm"));
+    codec.failure = new java.io.EOFException();
+    assertFailed(run(), ErrorCode.TRANSCODE_FAILED);
+    assertThat(dir.resolve("out/a.dcm")).doesNotExist();
+  }
+
+  /** 含患者信息的中间文件只能在用户选择的输出目录中，中断后才找得到。 */
+  @Test
+  void intermediateFileStaysInOutputDirectory() {
+    TestDicom.ct().write(dir.resolve("in/a.dcm"));
+    run();
+    assertThat(codec.finished.getParent()).isEqualTo(dir.resolve("out"));
   }
 
   @Test

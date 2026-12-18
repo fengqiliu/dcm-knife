@@ -59,7 +59,7 @@ public final class BatchRewriter {
 
     void write(Path file, OutputStream out) throws IOException;
 
-    /** 核对写出的临时文件 {@code written}，不通过时抛 {@link KnifeException}；此时输出位置还没有改动。 */
+    /** 核对写出的临时文件 {@code written}（可先原位修正），不通过时抛 {@link KnifeException}；此时输出位置还没有改动。 */
     void verify(Path file, Path written) throws IOException;
   }
 
