@@ -9,7 +9,6 @@ ADOPTIUM_API="https://api.adoptium.net/v3/binary/latest/21/ga"
 WIN_X64_URL="$ADOPTIUM_API/windows/x64/jdk/hotspot/normal/eclipse"
 LINUX_X64_URL="$ADOPTIUM_API/linux/x64/jdk/hotspot/normal/eclipse"
 LINUX_AARCH64_URL="$ADOPTIUM_API/linux/aarch64/jdk/hotspot/normal/eclipse"
-MAC_X64_URL="$ADOPTIUM_API/mac/x64/jdk/hotspot/normal/eclipse"
 MAC_AARCH64_URL="$ADOPTIUM_API/mac/aarch64/jdk/hotspot/normal/eclipse"
 # ------------------------------------------------------------------------------------------
 
@@ -54,5 +53,4 @@ fetch() { # <platform> <url> <zip|tgz>
 fetch win-x64 "$WIN_X64_URL" zip
 fetch linux-x64 "$LINUX_X64_URL" tgz
 fetch linux-aarch64 "$LINUX_AARCH64_URL" tgz
-fetch mac-x64 "$MAC_X64_URL" tgz
 fetch mac-aarch64 "$MAC_AARCH64_URL" tgz
