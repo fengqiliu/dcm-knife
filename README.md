@@ -7,8 +7,8 @@ dcm-knife 是面向 RIS/PACS 实施工程师的 DICOM 调试工具。可通过�
 
 ## 功能
 
-- **看文件**：完整 tag 树（含私有 tag、序列嵌套）、传输语法、文件元信息、字符集诊断与修复，首帧缩略图（含无损 JPEG、JPEG-LS、JPEG 2000）。
-- **改文件**：单个/批量修改 tag、脱敏，按内置或文件模板生成分层测试数据（`gen`）。
+- **看文件**：完整 tag 树（含私有 tag、序列嵌套）、传输语法、文件元信息、字符集诊断与修复，首帧缩略图（含无损 JPEG、JPEG-LS、JPEG 2000、JPEG XL）。
+- **改文件**：单个/批量修改 tag、脱敏，按内置或文件模板生成分层测试数据（`gen`），无损压缩为 JPEG XL 并逐帧核对像素（`transcode`）。
 - **网络调试**：C-ECHO、C-FIND（Patient/Study/Series/Image 与 Modality Worklist）、C-STORE（批量、可续传）、C-MOVE、C-GET、存储承诺（`commit`）和 MPPS 上报（`mpps`）。
 - **模拟服务端**：Storage SCP（含存储承诺回报和故障模拟）、MWL SCP（JSON/CSV 驱动，接收 MPPS 并与工作列表对照）、Query/Retrieve SCP（基于本地目录的 SQLite 索引）。
 - **协商诊断**：每次关联输出可读的诊断报告，附中文原因和排查建议。
@@ -90,6 +90,15 @@ dcmknife mpps TESTRIS@127.0.0.1:11113 test-mpps --format json
 
 预期 `result.create.hex` 和 `result.set.hex` 均为 `0x0000`。所选文件须属于同一检查；`--status discontinued` 上报中止，`--status in-progress` 只发 N-CREATE。终端一的 `mpps_received` 事件给出模拟端的检查结果，合成影像不在示例工作列表中，会提示未排程。Web 界面从顶部导航进入“MPPS”。
 
+### 测试 PACS 是否支持 JPEG XL
+
+```sh
+dcmknife transcode 影像目录 --to jxl-lossless -o jxl-out
+dcmknife store pacs jxl-out
+```
+
+压缩不改动原文件和实例 UID，像素核对一致才写出。PACS 不支持时，`store` 会提示对方不接受传输语法 `1.2.840.10008.1.2.4.110`。已是 JPEG XL、可能有损或没有像素数据的文件会跳过。
+
 ### 连接已有测试节点
 
 将示例中的地址、AE Title 和查询条件换成已授权的测试环境参数。
@@ -143,7 +152,7 @@ python -B knife-dist/scripts/installer-smoke.py <dcmknife-setup exe>    # 会短
 发行包冒烟测试脚本位于 [`knife-dist/scripts/`](knife-dist/scripts/)。
 
 - 在仓库根目录执行 `knife-dist\scripts\smoke.cmd <zip>`（Windows）或 `sh knife-dist/scripts/smoke.sh <zip>`（Linux、macOS）检查启动器。
-- 界面与 QR 使用 `phase2-smoke.py` 和 `phase3-smoke.py`，压缩预览使用 `phase3-smoke.py <zip> --codecs`。
+- 界面与 QR 使用 `phase2-smoke.py` 和 `phase3-smoke.py`，压缩预览和 JPEG XL 压缩使用 `phase3-smoke.py <zip> --codecs`。
 - 用 `python -B knife-dist/scripts/mcp-trial.py <zip>` 验证 MCP 生产确认、存储承诺、取消与遮蔽。需要 Python 3.11+ 和 ZIP 旁的 `.sha256` 文件。
 
 可选测试：`-Pscale`（十万文件规模），`-Pinterop`（DCMTK 互通，需设置 `DCMTK_BIN`，worklist 场景另需 `DCMTK_WLM_DIR`）。
