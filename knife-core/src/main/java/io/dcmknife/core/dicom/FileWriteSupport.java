@@ -20,6 +20,12 @@ public final class FileWriteSupport {
   private FileWriteSupport() {}
 
   public static void writeAtomically(Path target, IOConsumer<OutputStream> writer) throws IOException {
+    writeAtomically(target, writer, part -> {});
+  }
+
+  /** {@code beforeReplace} 在临时文件写完、替换目标之前以临时文件调用；抛异常时删除临时文件，目标不变。 */
+  public static void writeAtomically(Path target, IOConsumer<OutputStream> writer, IOConsumer<Path> beforeReplace)
+      throws IOException {
     Path absolute = target.toAbsolutePath();
     Path dir = absolute.getParent();
     if (dir != null) {
@@ -30,6 +36,7 @@ public final class FileWriteSupport {
       try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(part))) {
         writer.accept(out);
       }
+      beforeReplace.accept(part);
       try {
         Files.move(part, absolute, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
       } catch (AtomicMoveNotSupportedException e) {

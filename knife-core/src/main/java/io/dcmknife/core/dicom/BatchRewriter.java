@@ -6,14 +6,17 @@ import io.dcmknife.core.event.KnifeEvent;
 import io.dcmknife.core.result.BatchSummary;
 import io.dcmknife.core.result.BatchSummary.FileFailure;
 import io.dcmknife.core.result.ErrorCode;
+import io.dcmknife.core.result.KnifeError;
 import io.dcmknife.core.result.KnifeException;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
@@ -24,7 +27,7 @@ import org.dcm4che3.io.DicomInputStream.IncludeBulkData;
 import org.dcm4che3.io.DicomOutputStream;
 
 /**
- * 批量改写 DICOM 文件（edit、anon、charset fix 共用）。
+ * 批量改写 DICOM 文件（edit、anon、charset fix、transcode 共用）。
  *
  * <ul>
  *   <li>逐个文件流式处理：完整读入（含像素数据）→ 变换 → 按原传输语法写出，文件元信息按新数据集重新生成；
@@ -47,6 +50,36 @@ public final class BatchRewriter {
   @FunctionalInterface
   public interface OutputNamer {
     Path outputFor(Path outputDir, Path relativeDefault, Attributes result);
+  }
+
+  /** 直接按文件处理、不读入数据集的步骤（{@link #runFiles}），用于改变像素编码。任一方法抛异常都只让该文件失败。 */
+  public interface FileStep {
+    /** 有值时跳过该文件，并以它为原因。 */
+    Optional<KnifeError> skipReason(Path file, DicomFileInfo info) throws IOException;
+
+    void write(Path file, OutputStream out) throws IOException;
+
+    /** 核对写出的临时文件 {@code written}，不通过时抛 {@link KnifeException}；此时输出位置还没有改动。 */
+    void verify(Path file, Path written) throws IOException;
+  }
+
+  /** 处理一个已确认是 DICOM 影像的文件；抛 {@link Skip} 表示跳过。 */
+  @FunctionalInterface
+  private interface Processor {
+    Written process(Path file, Path relative, DicomFileInfo info) throws IOException;
+  }
+
+  private record Written(Path output, Path backup) {}
+
+  /** 用来中断单个文件的处理并记为跳过。 */
+  private static final class Skip extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+    private final transient KnifeError reason;
+
+    Skip(KnifeError reason) {
+      super(reason.message(), null, false, false);
+      this.reason = reason;
+    }
   }
 
   /** 输入和输出方式：{@code outputDir} 与 {@code inPlace} 必须二选一。 */
@@ -77,6 +110,28 @@ public final class BatchRewriter {
   /** {@code stop} 被触发后不再处理后续文件，也不为它们记录结果；结束时照常发送最后一次 progress。 */
   public static BatchSummary run(Target target, Transform transform, OutputNamer namer,
       EventSink events, StopSignal stop) {
+    return runEach(target, (file, relative, info) -> rewrite(file, target, relative, transform, namer), events, stop);
+  }
+
+  /** 按文件处理，遍历、跳过、备份、事件和停止的规则与 {@link #run} 相同。核对通过后才备份已有的同名输出并替换。 */
+  public static BatchSummary runFiles(Target target, FileStep step, EventSink events, StopSignal stop) {
+    return runEach(target, (file, relative, info) -> {
+      Optional<KnifeError> skip = step.skipReason(file, info);
+      if (skip.isPresent()) {
+        throw new Skip(skip.get());
+      }
+      Path output = target.inPlace() ? file : target.outputDir().resolve(relative);
+      checkNotSameFile(file, output, target.inPlace());
+      Path[] backup = new Path[1];
+      FileWriteSupport.writeAtomically(output, out -> step.write(file, out), part -> {
+        step.verify(file, part);
+        backup[0] = backup(output);
+      });
+      return new Written(output, backup[0]);
+    }, events, stop);
+  }
+
+  private static BatchSummary runEach(Target target, Processor processor, EventSink events, StopSignal stop) {
     validate(target);
     long total;
     try (Stream<Path> files = DicomFiles.walk(target.inputs())) {
@@ -94,7 +149,7 @@ public final class BatchRewriter {
             break;
           }
           Path relative = rootIsDir ? root.relativize(file) : file.getFileName();
-          processOne(file, target, relative, transform, namer, events, collector);
+          processOne(file, relative, processor, events, collector);
           if (collector.done() % PROGRESS_EVERY == 0) {
             progress(events, collector, total);
           }
@@ -107,69 +162,88 @@ public final class BatchRewriter {
     return collector.build();
   }
 
-  private static void processOne(Path file, Target target, Path relative, Transform transform,
-      OutputNamer namer, EventSink events, BatchSummary.Collector collector) {
-    boolean inPlace = target.inPlace();
+  private static void processOne(Path file, Path relative, Processor processor, EventSink events,
+      BatchSummary.Collector collector) {
     DicomFileInfo info = DicomFiles.probe(file);
     if (!info.dicom()) {
-      skip(events, collector, file, ErrorCode.NOT_DICOM, info.notDicomReason());
+      skip(events, collector, file, ErrorCode.NOT_DICOM.toError(info.notDicomReason()));
       return;
     }
     if (info.dicomdir()) {
-      skip(events, collector, file, ErrorCode.SKIPPED_DICOMDIR, null);
+      skip(events, collector, file, ErrorCode.SKIPPED_DICOMDIR.toError(null));
       return;
     }
     try {
-      Attributes fmi;
-      Attributes dataset;
-      String ts;
-      try (DicomInputStream dis = new DicomInputStream(file.toFile())) {
-        dis.setIncludeBulkData(IncludeBulkData.YES);
-        fmi = dis.readFileMetaInformation();
-        dataset = dis.readDataset();
-        ts = fmi == null ? dis.getTransferSyntax()
-            : fmi.getString(Tag.TransferSyntaxUID, dis.getTransferSyntax());
-      }
-      Attributes result = transform.apply(dataset);
-      Path output = inPlace ? file : namer.outputFor(target.outputDir(), relative, result);
-      if (!inPlace && Files.exists(output) && Files.isSameFile(output, file)) {
-        // 映射盘、UNC、8.3 短名、联接或符号链接指向同一文件时，路径字符串比较拦不住
-        throw new KnifeException(ErrorCode.INVALID_ARGUMENT,
-            "输出文件 " + output + " 与输入文件 " + file + " 是同一个文件；如需原地修改请用 --in-place");
-      }
-      Attributes newFmi = result.createFileMetaInformation(ts == null ? UID.ExplicitVRLittleEndian : ts);
-      if (fmi != null && fmi.containsValue(Tag.SourceApplicationEntityTitle)) {
-        newFmi.setString(Tag.SourceApplicationEntityTitle, VR.AE,
-            fmi.getString(Tag.SourceApplicationEntityTitle));
-      }
-      // 原地修改时备份原文件；写到目录时若已有同名文件（例如另一个序列的 IM00001），也先备份，绝不静默覆盖
-      Path backup = null;
-      if (Files.exists(output)) {
-        backup = FileWriteSupport.backupPath(output);
-        Files.copy(output, backup, StandardCopyOption.COPY_ATTRIBUTES);
-      }
-      FileWriteSupport.writeAtomically(output, out -> {
-        var dos = new DicomOutputStream(out, UID.ExplicitVRLittleEndian);
-        dos.writeDataset(newFmi, result);
-        dos.finish();
-      });
+      Written w = processor.process(file, relative, info);
       collector.succeeded();
-      events.emit(KnifeEvent.of("file_done", backup == null
-          ? data("path", file.toString(), "output", output.toString())
-          : data("path", file.toString(), "output", output.toString(), "backup", backup.toString())));
+      events.emit(KnifeEvent.of("file_done", w.backup() == null
+          ? data("path", file.toString(), "output", w.output().toString())
+          : data("path", file.toString(), "output", w.output().toString(), "backup", w.backup().toString())));
+    } catch (Skip e) {
+      skip(events, collector, file, e.reason);
     } catch (KnifeException e) {
       var err = e.toError();
       fail(events, collector, file, err.code(), err.message());
-    } catch (IOException | RuntimeException e) {
+    } catch (IOException | RuntimeException | LinkageError e) {
       String detail = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
       var err = ErrorCode.IO_ERROR.toError(detail);
       fail(events, collector, file, err.code(), err.message());
     }
   }
 
+  /** 读入数据集、变换后按原传输语法写出。 */
+  private static Written rewrite(Path file, Target target, Path relative, Transform transform, OutputNamer namer)
+      throws IOException {
+    Attributes fmi;
+    Attributes dataset;
+    String ts;
+    try (DicomInputStream dis = new DicomInputStream(file.toFile())) {
+      dis.setIncludeBulkData(IncludeBulkData.YES);
+      fmi = dis.readFileMetaInformation();
+      dataset = dis.readDataset();
+      ts = fmi == null ? dis.getTransferSyntax()
+          : fmi.getString(Tag.TransferSyntaxUID, dis.getTransferSyntax());
+    }
+    Attributes result = transform.apply(dataset);
+    Path output = target.inPlace() ? file : namer.outputFor(target.outputDir(), relative, result);
+    checkNotSameFile(file, output, target.inPlace());
+    Attributes newFmi = result.createFileMetaInformation(ts == null ? UID.ExplicitVRLittleEndian : ts);
+    if (fmi != null && fmi.containsValue(Tag.SourceApplicationEntityTitle)) {
+      newFmi.setString(Tag.SourceApplicationEntityTitle, VR.AE,
+          fmi.getString(Tag.SourceApplicationEntityTitle));
+    }
+    Path backup = backup(output);
+    FileWriteSupport.writeAtomically(output, out -> {
+      var dos = new DicomOutputStream(out, UID.ExplicitVRLittleEndian);
+      dos.writeDataset(newFmi, result);
+      dos.finish();
+    });
+    return new Written(output, backup);
+  }
+
+  /** 映射盘、UNC、8.3 短名、联接或符号链接指向同一文件时，路径字符串比较拦不住，这里按文件本身检查。 */
+  private static void checkNotSameFile(Path file, Path output, boolean inPlace) throws IOException {
+    if (!inPlace && Files.exists(output) && Files.isSameFile(output, file)) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT,
+          "输出文件 " + output + " 与输入文件 " + file + " 是同一个文件；如需原地修改请用 --in-place");
+    }
+  }
+
+  /**
+   * 原地修改时备份原文件；写到目录时若已有同名文件（例如另一个序列的 IM00001），也先备份，绝不静默覆盖。
+   * 没有已有文件时返回 null。
+   */
+  private static Path backup(Path output) throws IOException {
+    if (!Files.exists(output)) {
+      return null;
+    }
+    Path backup = FileWriteSupport.backupPath(output);
+    Files.copy(output, backup, StandardCopyOption.COPY_ATTRIBUTES);
+    return backup;
+  }
+
   private static void skip(EventSink events, BatchSummary.Collector collector, Path file,
-      ErrorCode code, String detail) {
-    var err = code.toError(detail);
+      KnifeError err) {
     collector.skipped(new FileFailure(file.toString(), err.code(), err.message()));
     events.emit(KnifeEvent.of("file_skipped",
         data("path", file.toString(), "code", err.code(), "message", err.message())));
