@@ -99,6 +99,14 @@ class QrScpIT {
         null, List.of());
   }
 
+  /** C-MOVE 的汇总事件在最终响应之后才发出，客户端收到响应时它可能还没到。 */
+  private void awaitEvent(String name) throws InterruptedException {
+    long deadline = System.nanoTime() + 10_000_000_000L;
+    while (System.nanoTime() < deadline && events.stream().noneMatch(e -> e.event().equals(name))) {
+      Thread.sleep(10);
+    }
+  }
+
   private static long count(Path d) throws IOException {
     if (!Files.exists(d)) {
       return 0;
@@ -191,6 +199,7 @@ class QrScpIT {
       assertThat(r.failed()).isZero();
     }
     assertThat(count(recv)).isEqualTo(3);
+    awaitEvent("qr_retrieve");
     assertThat(events).anySatisfy(e -> {
       assertThat(e.event()).isEqualTo("qr_retrieve");
       assertThat(e.data()).containsEntry("op", "C-MOVE").containsEntry("destination", "DEST")
@@ -246,6 +255,7 @@ class QrScpIT {
       }
     }
     assertThat(accepted).hasValue(0);
+    awaitEvent("qr_retrieve");
     assertThat(events).anySatisfy(e -> {
       assertThat(e.event()).isEqualTo("qr_retrieve");
       assertThat(e.data()).containsEntry("op", "C-MOVE").containsEntry("instances", 0)
