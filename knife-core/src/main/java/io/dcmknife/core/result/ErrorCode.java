@@ -37,7 +37,7 @@ public enum ErrorCode {
   CONFIRMATION_REQUIRED(3, "该操作需要确认", "按提示加上确认参数后重新运行"),
   PRODUCTION_CONFIRMATION_MISMATCH(
       3, "目标是生产节点，确认参数与节点名不一致", "加上 --confirm-production <节点名>，节点名必须与目标一致"),
-  NO_PIXEL_DATA(1, "文件没有像素数据，无法生成缩略图", "这类文件（如结构化报告、KOS）本身不含图像"),
+  NO_PIXEL_DATA(1, "文件没有像素数据", "这类文件（如结构化报告、KOS）本身不含图像"),
   PREVIEW_UNSUPPORTED(1, "此平台不支持该压缩格式预览", "不影响查看 tag、修改和发送；需要预览时可先用其他工具解压缩"),
   STOPPED(1, "已按要求停止", "发送任务可用任务号继续；批处理可对未处理的文件重新运行"),
   JOB_BUSY(2, "该发送任务正在继续发送中", "等它结束，或先停止正在运行的那个任务"),
@@ -51,7 +51,12 @@ public enum ErrorCode {
   TLS_CLIENT_CERT_REQUIRED(1, "对方要求客户端证书，本机没有提供或对方不认可",
       "把本机证书和私钥放到 便携目录/config/tls/client.p12，密码用环境变量 DCMKNIFE_TLS_PASSWORD 提供，并请对方信任该证书"),
   TLS_HANDSHAKE_FAILED(1, "TLS 握手失败",
-      "确认对方端口开启了 DICOM TLS 并支持 TLS 1.2 或 1.3；对方是明文端口时不要用 TLS");
+      "确认对方端口开启了 DICOM TLS 并支持 TLS 1.2 或 1.3；对方是明文端口时不要用 TLS"),
+  CODEC_UNAVAILABLE(2, "本机没有可用的 JPEG XL 编解码库", "请从发行包的启动脚本运行，并检查 lib/native/ 下的 OpenCV 库是否完整"),
+  ALREADY_JPEG_XL(1, "文件已是 JPEG XL 格式，已跳过", "不需要再次压缩"),
+  SOURCE_NOT_LOSSLESS(1, "源文件可能是有损压缩，已跳过", "请使用未压缩或无损压缩的原始文件"),
+  PIXEL_FORMAT_UNSUPPORTED(1, "不支持无损压缩这种像素格式", "目前支持 8 或 16 位的灰度图和 RGB 彩色图"),
+  PIXEL_VERIFY_FAILED(1, "压缩后还原的像素与原图不一致，没有写出文件", "请保留原始文件，并把该文件的像素参数反馈给开发者");
 
   private final int exitCode;
   private final String message;
