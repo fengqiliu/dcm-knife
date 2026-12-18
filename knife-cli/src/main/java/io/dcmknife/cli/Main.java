@@ -30,7 +30,7 @@ public final class Main {
   }
 
   /**
-   * 进程内调用（如 MCP 服务）：{@code stop} 被触发后，支持停止的命令（store、anon、edit、gen、get、move、
+   * 进程内调用（如 MCP 服务）：{@code stop} 被触发后，支持停止的命令（store、anon、edit、gen、transcode、get、move、
    * charset fix、scp）在当前文件或子操作之后结束，照常输出结果。每次调用使用新的信号。日志由调用方的进程配置，
    * 命令不重新配置日志（否则会替换掉调用方和其他进程内任务的日志文件）。
    */

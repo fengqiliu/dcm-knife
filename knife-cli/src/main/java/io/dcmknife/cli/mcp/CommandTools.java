@@ -234,7 +234,7 @@ public class CommandTools implements McpTools {
   }
 
   /** 支持进度通知的命令：它们的 jsonl 最后一行与 --format json 的结果相同。 */
-  static final Set<String> PROGRESS_COMMANDS = Set.of("store", "edit", "anon", "gen", "charset_fix", "get");
+  static final Set<String> PROGRESS_COMMANDS = Set.of("store", "edit", "anon", "gen", "transcode", "charset_fix", "get");
 
   private static final Set<String> FILE_EVENTS =
       Set.of("file_result", "file_done", "file_skipped", "file_error", "file_stored", "store_failed");

@@ -95,7 +95,7 @@ public final class ThumbnailService {
     }
   }
 
-  private static boolean canDecode(String ts) {
+  static boolean canDecode(String ts) {
     ImageReaderFactory.ImageReaderParam param = ImageReaderFactory.getImageReaderParam(ts);
     if (param == null) {
       return false;

@@ -38,7 +38,7 @@ public final class SchemaCommand implements Callable<Integer> {
   List<String> path = new ArrayList<>();
 
   @Option(names = "--events",
-      description = "输出 jsonl 模式的事件 schema（edit、anon、gen、charset fix 共用 batch）")
+      description = "输出 jsonl 模式的事件 schema（edit、anon、gen、transcode、charset fix 共用 batch）")
   boolean events;
 
   @Option(names = "--list", description = "列出所有可用的 schema")

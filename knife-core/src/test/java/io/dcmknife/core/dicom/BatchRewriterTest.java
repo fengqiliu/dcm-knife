@@ -4,15 +4,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.dcmknife.core.event.KnifeEvent;
+import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.result.BatchSummary;
 import io.dcmknife.core.result.ErrorCode;
+import io.dcmknife.core.result.KnifeError;
 import io.dcmknife.core.result.KnifeException;
 import io.dcmknife.testing.TestDicom;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.dcm4che3.data.Attributes;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.UID;
@@ -215,5 +219,125 @@ class BatchRewriterTest {
         new BatchRewriter.Target(List.of(d.resolve("in")), d.resolve("in/out"), false),
         SET_PATIENT_ID, e -> {}))
         .isInstanceOf(KnifeException.class).extracting("code").isEqualTo(ErrorCode.INVALID_ARGUMENT);
+  }
+
+  /** 复制文件内容的 {@link BatchRewriter.FileStep}；各步可由测试覆盖。 */
+  private static class CopyStep implements BatchRewriter.FileStep {
+    @Override
+    public Optional<KnifeError> skipReason(Path file, DicomFileInfo info) {
+      return Optional.empty();
+    }
+
+    @Override
+    public void write(Path file, OutputStream out) throws IOException {
+      Files.copy(file, out);
+    }
+
+    @Override
+    public void verify(Path file, Path written) throws IOException {
+      assertThat(Files.mismatch(file, written)).isEqualTo(-1);
+    }
+  }
+
+  private static BatchSummary runFiles(Path in, Path out, BatchRewriter.FileStep step, List<KnifeEvent> events) {
+    return BatchRewriter.runFiles(new BatchRewriter.Target(List.of(in), out, false), step, events::add,
+        StopSignal.NEVER);
+  }
+
+  @Test
+  void runFilesKeepsRelativePathAndEmitsFileDone(@TempDir Path d) throws IOException {
+    Path f = TestDicom.ct().write(d.resolve("in/p/a.dcm"));
+    List<KnifeEvent> events = new ArrayList<>();
+
+    BatchSummary s = runFiles(d.resolve("in"), d.resolve("out"), new CopyStep(), events);
+
+    assertThat(s.succeeded()).isEqualTo(1);
+    assertThat(Files.mismatch(f, d.resolve("out/p/a.dcm"))).isEqualTo(-1);
+    assertThat(events).extracting(KnifeEvent::event).containsExactly("file_done", "progress");
+    assertThat(events.getFirst().data()).doesNotContainKey("backup");
+  }
+
+  @Test
+  void runFilesRecordsSkipReason(@TempDir Path d) {
+    TestDicom.ct().write(d.resolve("in/a.dcm"));
+    List<KnifeEvent> events = new ArrayList<>();
+
+    BatchSummary s = runFiles(d.resolve("in"), d.resolve("out"), new CopyStep() {
+      @Override
+      public Optional<KnifeError> skipReason(Path file, DicomFileInfo info) {
+        return Optional.of(ErrorCode.NO_PIXEL_DATA.toError(null));
+      }
+    }, events);
+
+    assertThat(s.skipped()).isEqualTo(1);
+    assertThat(s.failed()).isZero();
+    assertThat(s.failures().getFirst().code()).isEqualTo("NO_PIXEL_DATA");
+    assertThat(d.resolve("out")).doesNotExist();
+    assertThat(events).extracting(KnifeEvent::event).containsExactly("file_skipped", "progress");
+  }
+
+  @Test
+  void failedVerifyKeepsExistingOutputWithoutBackup(@TempDir Path d) throws IOException {
+    TestDicom.ct().write(d.resolve("in/a.dcm"));
+    Path existing = Files.writeString(Files.createDirectories(d.resolve("out")).resolve("a.dcm"), "old");
+
+    BatchSummary s = runFiles(d.resolve("in"), d.resolve("out"), new CopyStep() {
+      @Override
+      public void verify(Path file, Path written) {
+        throw new KnifeException(ErrorCode.IO_ERROR, "核对失败");
+      }
+    }, new ArrayList<>());
+
+    assertThat(s.failed()).isEqualTo(1);
+    assertThat(Files.readString(existing)).isEqualTo("old");
+    try (var files = Files.list(d.resolve("out"))) {
+      assertThat(files).containsExactly(existing);
+    }
+  }
+
+  @Test
+  void runFilesBacksUpExistingOutput(@TempDir Path d) throws IOException {
+    Path f = TestDicom.ct().write(d.resolve("in/a.dcm"));
+    Path existing = Files.writeString(Files.createDirectories(d.resolve("out")).resolve("a.dcm"), "old");
+    List<KnifeEvent> events = new ArrayList<>();
+
+    runFiles(d.resolve("in"), d.resolve("out"), new CopyStep(), events);
+
+    assertThat(Files.mismatch(f, existing)).isEqualTo(-1);
+    Path backup = d.resolve("out/a.dcm.bak");
+    assertThat(Files.readString(backup)).isEqualTo("old");
+    assertThat(events.getFirst().data()).containsEntry("backup", backup.toString());
+  }
+
+  @Test
+  void runFilesStopsBetweenFiles(@TempDir Path d) {
+    TestDicom.ct().write(d.resolve("in/a.dcm"));
+    TestDicom.ct().write(d.resolve("in/b.dcm"));
+    var stop = new StopSignal();
+
+    BatchSummary s = BatchRewriter.runFiles(
+        new BatchRewriter.Target(List.of(d.resolve("in")), d.resolve("out"), false), new CopyStep(),
+        e -> stop.stop(), stop);
+
+    assertThat(s.total()).isEqualTo(1);
+  }
+
+  @Test
+  void linkageErrorFailsOnlyThatFile(@TempDir Path d) {
+    TestDicom.ct().write(d.resolve("in/a.dcm"));
+    TestDicom.ct().write(d.resolve("in/b.dcm"));
+
+    BatchSummary s = runFiles(d.resolve("in"), d.resolve("out"), new CopyStep() {
+      @Override
+      public void write(Path file, OutputStream out) throws IOException {
+        if (file.endsWith("a.dcm")) {
+          throw new UnsatisfiedLinkError("no lib");
+        }
+        super.write(file, out);
+      }
+    }, new ArrayList<>());
+
+    assertThat(s.failed()).isEqualTo(1);
+    assertThat(s.succeeded()).isEqualTo(1);
   }
 }

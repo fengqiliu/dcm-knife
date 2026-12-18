@@ -48,7 +48,8 @@ public final class StorageSopClasses {
       UID.JPEG2000Lossless,
       UID.JPEG2000,
       UID.JPEGLSLossless,
-      UID.RLELossless);
+      UID.RLELossless,
+      UID.JPEGXLLossless);
 
   private StorageSopClasses() {}
 

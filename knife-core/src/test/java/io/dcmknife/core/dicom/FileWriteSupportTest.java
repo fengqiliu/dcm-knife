@@ -43,4 +43,26 @@ class FileWriteSupportTest {
     Files.createFile(d.resolve("x.dcm.bak.1"));
     assertThat(FileWriteSupport.backupPath(f)).isEqualTo(d.resolve("x.dcm.bak.2"));
   }
+
+  @Test
+  void beforeReplaceSeesNewContentWhileTargetIsUnchanged(@TempDir Path d) throws IOException {
+    Path target = Files.writeString(d.resolve("a.dcm"), "orig");
+    FileWriteSupport.writeAtomically(target, out -> out.write("new".getBytes(StandardCharsets.UTF_8)), part -> {
+      assertThat(Files.readString(part)).isEqualTo("new");
+      assertThat(Files.readString(target)).isEqualTo("orig");
+    });
+    assertThat(Files.readString(target)).isEqualTo("new");
+  }
+
+  @Test
+  void failedBeforeReplaceKeepsOriginalAndRemovesPart(@TempDir Path d) throws IOException {
+    Path target = Files.writeString(d.resolve("a.dcm"), "orig");
+    assertThatThrownBy(() -> FileWriteSupport.writeAtomically(target, out -> out.write(1), part -> {
+      throw new IOException("boom");
+    })).isInstanceOf(IOException.class);
+    assertThat(Files.readString(target)).isEqualTo("orig");
+    try (var files = Files.list(d)) {
+      assertThat(files).containsExactly(target);
+    }
+  }
 }

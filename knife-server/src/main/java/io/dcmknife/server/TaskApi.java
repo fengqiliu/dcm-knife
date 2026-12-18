@@ -16,6 +16,7 @@ import io.dcmknife.core.edit.EditRequest;
 import io.dcmknife.core.edit.EditService;
 import io.dcmknife.core.event.KnifeEvent;
 import io.dcmknife.core.gen.Generator;
+import io.dcmknife.core.image.TranscodeService;
 import io.dcmknife.core.mpps.MppsClient;
 import io.dcmknife.core.net.ScuConnector;
 import io.dcmknife.core.net.Timeouts;
@@ -72,6 +73,8 @@ final class TaskApi {
 
   record CharsetFixBody(List<String> inputs, String from, String to, String outputDir, boolean inPlace) {}
 
+  record TranscodeBody(List<String> inputs, String outputDir, String to) {}
+
   record GenBody(String template, String outputDir, int studies, int series, int instances,
       String patientId, String patientName) {}
 
@@ -96,6 +99,8 @@ final class TaskApi {
     cfg.routes.post(TASKS + "/mpps", this::mpps);
     cfg.routes.post(TASKS + "/edit", ctx -> ctx.status(202).json(edit(UiServer.body(ctx, EditBody.class))));
     cfg.routes.post(TASKS + "/anon", ctx -> ctx.status(202).json(anon(UiServer.body(ctx, AnonBody.class))));
+    cfg.routes.post(TASKS + "/transcode",
+        ctx -> ctx.status(202).json(transcode(UiServer.body(ctx, TranscodeBody.class))));
     cfg.routes.post(TASKS + "/charset-fix",
         ctx -> ctx.status(202).json(charsetFix(UiServer.body(ctx, CharsetFixBody.class))));
   }
@@ -251,6 +256,19 @@ final class TaskApi {
     return tasks.start("charset-fix", "字符集修复 " + inputs.size() + " 个路径",
         (events, stop) -> BatchRewriter.run(rewriteTarget, ds -> CharsetFixer.fix(ds, source, target),
             (dir, rel, result) -> dir.resolve(rel), events, stop));
+  }
+
+  private TaskSnapshot transcode(TranscodeBody body) {
+    List<Path> inputs = existing(body.inputs());
+    Path outputDir = scope.tree(required(body.outputDir(), "输出目录"));
+    String to = required(body.to(), "目标格式");
+    var service = new TranscodeService();
+    service.check(to, inputs, outputDir);
+    return tasks.start("transcode", "JPEG XL 无损压缩 " + inputs.size() + " 个路径", (events, stop) -> {
+      var result = service.run(to, inputs, outputDir, events, stop);
+      return result.failed() == 0 ? result : new TaskRegistry.FailedResult(result,
+          ErrorCode.PARTIAL_FAILURE.toError(result.failed() + " 个文件压缩失败"));
+    });
   }
 
   private List<Path> existing(List<String> inputs) {

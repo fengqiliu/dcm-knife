@@ -11,6 +11,7 @@ import locale
 import os
 from pathlib import Path
 import queue
+import struct
 import subprocess
 import sys
 import tempfile
@@ -243,6 +244,94 @@ FRAMES = {
 }
 
 
+JXL_LOSSLESS = '1.2.840.10008.1.2.4.110'
+
+
+def pixel_file(number, pixels, photometric='MONOCHROME2', allocated=16, stored=12, signed=0, planar=None, frames=1,
+               size=16, syntax='1.2.840.10008.1.2.1'):
+    """Explicit VR little-endian test object with the given pixel module, no patient data. A list of pixels is written
+    as encapsulated fragments, one per frame."""
+    def tag(group, key, vr, value):
+        if isinstance(value, int):
+            value = struct.pack('<H', value)
+        if isinstance(value, str):
+            value = value.encode('ascii')
+        if len(value) % 2:
+            value += b'\0' if vr == 'UI' else b' '
+        size = struct.pack('<HI', 0, len(value)) if vr in ('OW', 'OB') else struct.pack('<H', len(value))
+        return struct.pack('<HH2s', group, key, vr.encode()) + size + value
+
+    if isinstance(pixels, list):
+        fragments = [b''] + [f + bytes(len(f) % 2) for f in pixels]
+        pixels = (struct.pack('<HH2sHI', 32736, 16, b'OB', 0, 0xffffffff)
+                  + b''.join(struct.pack('<HHI', 65534, 57344, len(f)) + f for f in fragments)
+                  + struct.pack('<HHI', 65534, 57565, 0))
+    else:
+        pixels = tag(32736, 16, 'OW' if allocated == 16 else 'OB', pixels)
+    sop, uid = '1.2.840.10008.5.1.4.1.1.7', '2.25.%d' % (9000 + number)
+    meta = (tag(2, 1, 'OB', b'\0\1') + tag(2, 2, 'UI', sop) + tag(2, 3, 'UI', uid)
+            + tag(2, 16, 'UI', syntax) + tag(2, 18, 'UI', '2.25.1'))
+    data = (bytes(128) + b'DICM' + tag(2, 0, 'UL', struct.pack('<I', len(meta))) + meta
+            + tag(8, 22, 'UI', sop) + tag(8, 24, 'UI', uid) + tag(16, 32, 'LO', 'QA001')
+            + tag(40, 2, 'US', 3 if photometric == 'RGB' else 1) + tag(40, 4, 'CS', photometric)
+            + (tag(40, 6, 'US', planar) if planar is not None else b'') + tag(40, 8, 'IS', str(frames))
+            + tag(40, 16, 'US', size) + tag(40, 17, 'US', size) + tag(40, 256, 'US', allocated)
+            + tag(40, 257, 'US', stored) + tag(40, 258, 'US', stored - 1) + tag(40, 259, 'US', signed)
+            + pixels)
+    return data, uid
+
+
+def transcode(pkg, command, disabled, preview):
+    """Compress to lossless JPEG XL; the command itself decodes every frame and compares it with the source."""
+    ramp = range(256)
+    rgb = bytes(v * k % 256 for v in ramp for k in (1, 3, 7))
+    planes = b''.join(bytes(v * k % 256 for v in ramp) for k in (1, 3, 7))
+    cases = {
+        'gray12': dict(pixels=struct.pack('<256H', *(v * 16 for v in ramp))),
+        'signed16': dict(pixels=struct.pack('<256h', *(v * 200 - 25000 for v in ramp)), stored=16, signed=1),
+        'rgb': dict(pixels=rgb, photometric='RGB', allocated=8, stored=8, planar=0),
+        'rgb-planar': dict(pixels=planes + bytes(reversed(planes)), photometric='RGB', allocated=8, stored=8,
+                           planar=1, frames=2),
+        # Old-style overlay in an unused high bit: the codec does not keep it, so nothing may be written.
+        'overlay': dict(pixels=struct.pack('<256H', *(v * 16 | (0x8000 if v % 7 == 0 else 0) for v in ramp))),
+    }
+    # Two frames each: dcm4che cannot recompress a file whose first fragment is larger than all its raw pixels,
+    # which only happens with tiny or pure-noise single frames such as these 8x8 ramps.
+    for ts, frame in FRAMES.items():
+        cases['ts' + ts] = dict(pixels=[base64.b64decode(frame)] * 2, stored=16, frames=2, size=8,
+                                syntax='1.2.840.10008.1.2.4.' + ts)
+    suffix = '-nolib' if disabled else ''
+    source, target = pkg.home / ('jxl-in' + suffix), pkg.home / ('jxl-out' + suffix)
+    source.mkdir()
+    uids = {}
+    for number, (name, options) in enumerate(cases.items()):
+        data, uids[name] = pixel_file(number, **options)
+        (source / (name + '.dcm')).write_bytes(data)
+    # The package has no RLE decoder.
+    (source / 'rle.dcm').write_bytes(pixel_file(99, [bytes(64)], syntax='1.2.840.10008.1.2.5')[0])
+    rejected = {'overlay.dcm': 'PIXEL_VERIFY_FAILED', 'rle.dcm': 'SOURCE_SYNTAX_UNSUPPORTED'}
+    written = sorted(name + '.dcm' for name in uids if name != 'overlay')
+    proc = subprocess.run(command + ['transcode', str(source), '--to', 'jxl-lossless', '-o', str(target),
+                                     '--home', str(pkg.home), '--format', 'json'],
+                          capture_output=True, timeout=90, env=pkg.env)
+    reply = json.loads(proc.stdout)
+    if disabled:
+        check(proc.returncode == 2 and reply['error']['code'] == 'CODEC_UNAVAILABLE' and not target.exists(), reply)
+    else:
+        result = reply['result']
+        check(proc.returncode == 1 and (result['succeeded'], result['skipped'], result['failed']) == (7, 0, 2), reply)
+        check({Path(f['path']).name: f['code'] for f in result['failures']} == rejected, reply)
+        check(sorted(p.name for p in target.iterdir()) == written, list(target.iterdir()))
+        for name in (n for n in uids if n != 'overlay'):
+            data = (target / (name + '.dcm')).read_bytes()
+            check(JXL_LOSSLESS.encode() in data[:1024] and uids[name].encode() in data, name)
+            colour = b'RGB ' if name.startswith('rgb') else b'MONOCHROME2 '
+            check(struct.pack('<HH2sH', 40, 4, b'CS', len(colour)) + colour in data, (name, 'colour label'))
+            check(preview(name + '-jxl', data) == preview(name, (source / (name + '.dcm')).read_bytes()),
+                  (name, 'PNG mismatch'))
+    log(transferSyntax=JXL_LOSSLESS, command='transcode', nativeLibrary=not disabled, status='PASS')
+
+
 def codecs(pkg, disabled):
     make = runpy.run_path(str(Path(__file__).with_name('phase2-smoke.py')))['synthetic_ct']
     command = pkg.cmd
@@ -277,6 +366,7 @@ def codecs(pkg, disabled):
                 check(not disabled and png == reference, (ts, 'PNG mismatch or unexpected codec'))
             log(transferSyntax=ts, nativeLibrary=not disabled, status='PASS')
         check(preview('after', make(bits=16)[0]) == reference, 'uncompressed preview regression')
+        transcode(pkg, command, disabled, preview)
     finally:
         proc.kill()
         proc.wait(timeout=15)
@@ -287,7 +377,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive', type=Path)
     parser.add_argument('--scale', action='store_true', help='Generate 100000 instances instead of 12')
-    parser.add_argument('--codecs', action='store_true', help='Check lossless codecs and missing-library fallback')
+    parser.add_argument('--codecs', action='store_true', help='Check lossless codecs, JPEG XL transcoding and missing-library fallback')
     args = parser.parse_args()
     archive = args.archive.resolve()
     with tempfile.TemporaryDirectory(prefix=folder_prefix('QR 测试 ', 'qr smoke '), dir=archive.parent if os.name == 'nt' else None) as tmp:

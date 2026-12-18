@@ -108,6 +108,13 @@ class GuardsTest {
     assertInvalid(call("gen", "{\"template\":\"" + j(file) + "\",\"output\":\"" + j(home.resolve("data/g")) + "\"}"));
     assertInvalid(call("anon", "{\"paths\":[\"" + j(home.resolve("data")) + "\"],\"output\":\""
         + j(home.resolve("data/o")) + "\",\"mapping\":\"" + j(outside.resolve("m.csv")) + "\"}"));
+    for (String[] p : new String[][] {
+        {j(file), j(home.resolve("data/x"))}, {j(home.resolve("data")), j(outside.resolve("x"))}}) {
+      ToolResult t = call("transcode",
+          "{\"paths\":[\"" + p[0] + "\"],\"to\":\"jxl-lossless\",\"output\":\"" + p[1] + "\"}");
+      assertInvalid(t);
+      assertThat(t.structured().at("/error/message").asText()).contains("允许");
+    }
   }
 
   @Test

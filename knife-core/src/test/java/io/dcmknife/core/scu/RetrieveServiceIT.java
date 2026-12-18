@@ -223,7 +223,7 @@ class RetrieveServiceIT {
     assertThat(StorageSopClasses.DEFAULT).doesNotHaveDuplicates();
     assertThat(StorageSopClasses.TRANSFER_SYNTAXES).containsExactly(UID.ExplicitVRLittleEndian,
         UID.ImplicitVRLittleEndian, UID.JPEGBaseline8Bit, UID.JPEGLosslessSV1, UID.JPEG2000Lossless, UID.JPEG2000,
-        UID.JPEGLSLossless, UID.RLELossless);
+        UID.JPEGLSLossless, UID.RLELossless, UID.JPEGXLLossless);
     var rq = new org.dcm4che3.net.pdu.AAssociateRQ();
     StorageSopClasses.addTo(rq, List.of());
     assertThat(rq.getNumberOfPresentationContexts()).isEqualTo(StorageSopClasses.DEFAULT.size());

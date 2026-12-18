@@ -32,6 +32,7 @@ final class Guards {
       Map.entry("edit", Set.of("paths", "output")),
       Map.entry("anon", Set.of("paths", "output", "mapping")),
       Map.entry("gen", Set.of("output", "template")),
+      Map.entry("transcode", Set.of("paths", "output")),
       Map.entry("store", Set.of("paths")),
       Map.entry("commit", Set.of("paths")),
       Map.entry("mpps", Set.of("paths")),
