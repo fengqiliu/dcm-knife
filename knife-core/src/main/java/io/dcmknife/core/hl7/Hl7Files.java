@@ -76,28 +76,47 @@ public final class Hl7Files {
     return name.equals("MSH") && line.length > 4 && line[3] > ' ' && !Character.isLetterOrDigit(line[3]);
   }
 
-  /** 非空的行。内容含 CR 时只按 CR（及紧随的 LF）分段，单独的 LF 是字段内的换行；不含 CR 时按 LF 分段。 */
+  /**
+   * 非空的行。CR 和封包字符总是分段；LF 紧跟在 CR 之后时忽略。单独的 LF 有两种可能：以 LF 分段的文件，或 CR 分段的消息中
+   * 字段内的换行。只有内容确实以 CR 分段（CR 之后是另一个段），且 LF 之后不是段的开头时，才当作字段内的换行。
+   * MLLP 结尾的 {@code 0x1C 0x0D} 和文件末尾的 CR 不能说明以 CR 分段。
+   */
   private static List<byte[]> lines(byte[] content) {
-    boolean bom = content.length >= 3 && content[0] == (byte) 0xEF && content[1] == (byte) 0xBB
-        && content[2] == (byte) 0xBF;
-    boolean hasCr = false;
-    for (byte b : content) {
-      hasCr |= b == '\r';
+    int start = content.length >= 3 && content[0] == (byte) 0xEF && content[1] == (byte) 0xBB
+        && content[2] == (byte) 0xBF ? 3 : 0;
+    int header = new String(content, StandardCharsets.ISO_8859_1).indexOf("MSH");
+    byte separator = header >= 0 && header + 3 < content.length ? content[header + 3] : (byte) '|';
+    boolean crSeparated = false;
+    for (int i = start; i < content.length && !crSeparated; i++) {
+      crSeparated = content[i] == '\r' && (i == 0 || content[i - 1] != END_BLOCK)
+          && startsSegment(content, content.length > i + 1 && content[i + 1] == '\n' ? i + 2 : i + 1, separator);
     }
     List<byte[]> lines = new ArrayList<>();
     var line = new ByteArrayOutputStream();
-    byte previous = 0;
-    for (int i = bom ? 3 : 0; i < content.length; i++) {
+    for (int i = start; i < content.length; i++) {
       byte b = content[i];
-      if (b == (hasCr ? '\r' : '\n')) {
+      boolean lineFeedEnds = b == '\n' && (!crSeparated || i == start || content[i - 1] == '\r'
+          || i + 1 == content.length || content[i + 1] == END_BLOCK || startsSegment(content, i + 1, separator));
+      if (b == '\r' || b == START_BLOCK || b == END_BLOCK || lineFeedEnds) {
         add(lines, line);
-      } else if (b != START_BLOCK && b != END_BLOCK && !(b == '\n' && previous == '\r')) {
+      } else {
         line.write(b);
       }
-      previous = b;
     }
     add(lines, line);
     return lines;
+  }
+
+  private static boolean startsSegment(byte[] content, int at, byte separator) {
+    if (at + 3 >= content.length || content[at] < 'A' || content[at] > 'Z' || content[at + 3] != separator) {
+      return false;
+    }
+    for (int i = at + 1; i < at + 3; i++) {
+      if ((content[i] < 'A' || content[i] > 'Z') && (content[i] < '0' || content[i] > '9')) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static void add(List<byte[]> lines, ByteArrayOutputStream line) {

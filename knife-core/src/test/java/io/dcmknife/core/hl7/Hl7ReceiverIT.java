@@ -297,4 +297,38 @@ class Hl7ReceiverIT {
     assertThatExceptionOfType(KnifeException.class).isThrownBy(() -> new Hl7ReceiverOptions(" ", "127.0.0.1", 0,
         dir(), AckMode.AA, Duration.ZERO));
   }
+
+  @Test
+  void contentWithoutMllpFramingIsReported() throws Exception {
+    var r = start(AckMode.AA, Duration.ZERO);
+    try (var socket = new Socket("127.0.0.1", r.port())) {
+      socket.getOutputStream().write(order("C1"));
+    }
+    await(() -> !data("hl7_connection").isEmpty());
+    assertThat(data("hl7_connection").getFirst()).containsEntry("messages", 0);
+    assertThat(data("hl7_connection").getFirst().get("error").toString()).contains("0x0B");
+    assertThat(r.summary().failures()).isEqualTo(1);
+  }
+
+  /** 缺少结束符时对方通常保持连接等应答：运行中就要提醒，停止时也要计为失败。 */
+  @Test
+  void stalledMessageWarnsWhileOpenAndFailsAtStop() throws Exception {
+    receiver = new Hl7Receiver(new Hl7ReceiverOptions("DCMKNIFE", "127.0.0.1", 0, dir(), AckMode.AA,
+        Duration.ZERO), events::add, Duration.ofMillis(200));
+    receiver.start();
+    try (var stalled = new Socket("127.0.0.1", receiver.port()); var idle = new Socket("127.0.0.1", receiver.port())) {
+      stalled.getOutputStream().write(0x0B);
+      stalled.getOutputStream().write(order("C1"));
+      await(() -> !data("warning").isEmpty());
+      Thread.sleep(500);
+      assertThat(data("warning")).singleElement().satisfies(d -> {
+        assertThat(d).containsEntry("code", "HL7_INCOMPLETE_MESSAGE");
+        assertThat(d.get("message").toString()).contains("0x1C", "127.0.0.1");
+      });
+      receiver.stop();
+    }
+    assertThat(receiver.summary().failures()).isEqualTo(1);
+    assertThat(data("hl7_connection")).hasSize(2);
+    assertThat(data("hl7_connection").stream().filter(d -> d.containsKey("error"))).hasSize(1);
+  }
 }

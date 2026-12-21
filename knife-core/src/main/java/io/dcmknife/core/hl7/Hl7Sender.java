@@ -20,6 +20,7 @@ import java.net.UnknownHostException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -44,6 +45,8 @@ public final class Hl7Sender {
   private final Node target;
   private final Timeouts timeouts;
   private final StopSignal stop;
+  /** 已收到应答的消息的控制 ID。 */
+  private final Set<String> sentIds = new HashSet<>();
   private volatile Socket socket;
   private Mllp.Reader reader;
   private Duration closeCheck = FIRST_CLOSE_CHECK;
@@ -104,14 +107,20 @@ public final class Hl7Sender {
     } catch (IOException | RuntimeException e) {
       return item(m, parsed, Outcome.NOT_SENT, null, failure(e), elapsed(start));
     }
-    byte[] reply;
+    String sentId = id(parsed.controlId());
+    long deadline = System.nanoTime() + timeouts.responseMs() * 1_000_000L;
+    Reply reply;
     try {
       write(m.message());
-      reply = reader.read(Duration.ofMillis(timeouts.responseMs()));
+      do {
+        byte[] raw = reader.read(Duration.ofNanos(deadline - System.nanoTime()));
+        reply = raw == null ? null : Reply.of(raw);
+      } while (reply != null && reply.controlId() != null && !reply.controlId().equals(sentId)
+          && sentIds.contains(reply.controlId())); // 前面消息迟到的第二次应答
     } catch (SocketTimeoutException e) {
       return item(m, parsed, Outcome.UNKNOWN, null, stop.stopped() ? STOPPED_WAITING
           : ErrorCode.HL7_ACK_TIMEOUT.toError(null), elapsed(start));
-    } catch (Mllp.TooLargeException e) {
+    } catch (Mllp.TooLargeException | Mllp.UnframedException e) {
       return item(m, parsed, Outcome.UNKNOWN, null, ErrorCode.HL7_INVALID_ACK.toError(e.getMessage()),
           elapsed(start));
     } catch (IOException e) {
@@ -121,14 +130,31 @@ public final class Hl7Sender {
       return item(m, parsed, Outcome.UNKNOWN, null, stop.stopped() ? STOPPED_WAITING
           : withHint(ErrorCode.PEER_CLOSED.toError("没有应答就断开，处理结果未知")), elapsed(start));
     }
+    if (sentId != null) {
+      sentIds.add(sentId);
+    }
     return answered(m, parsed, reply, elapsed(start));
   }
 
-  private static Item answered(Outbound m, Hl7Message parsed, byte[] reply, long ms) {
-    Hl7Message message;
-    try {
-      message = Hl7Inspector.inspect(Hl7Files.split(reply).getFirst());
-    } catch (KnifeException e) {
+  /** 收到的应答；不是 HL7 时 {@code message} 为 null。 */
+  private record Reply(Hl7Message message, String controlId) {
+    static Reply of(byte[] raw) {
+      try {
+        Hl7Message message = Hl7Inspector.inspect(Hl7Files.split(raw).getFirst());
+        return new Reply(message, id(message.value("MSA-2").orElse(null)));
+      } catch (KnifeException e) {
+        return new Reply(null, null);
+      }
+    }
+  }
+
+  private static String id(String controlId) {
+    return controlId == null || controlId.isBlank() ? null : controlId.strip();
+  }
+
+  private static Item answered(Outbound m, Hl7Message parsed, Reply reply, long ms) {
+    Hl7Message message = reply.message();
+    if (message == null) {
       return item(m, parsed, Outcome.UNKNOWN, null, ErrorCode.HL7_INVALID_ACK.toError("应答不是 HL7 消息"), ms);
     }
     String code = message.value("MSA-1").map(String::strip).orElse("");
@@ -137,8 +163,8 @@ public final class Hl7Sender {
           code.isEmpty() ? "应答中没有 MSA-1 应答代码" : "MSA-1 不是有效的应答代码"), ms);
     }
     var ack = new Ack(code, AckCodes.messageZh(code), message);
-    String sentId = parsed.controlId() == null ? null : parsed.controlId().strip();
-    if (sentId != null && !sentId.equals(message.value("MSA-2").map(String::strip).orElse(null))) {
+    String sentId = id(parsed.controlId());
+    if (sentId != null && !sentId.equals(reply.controlId())) {
       return item(m, parsed, Outcome.UNKNOWN, ack,
           ErrorCode.HL7_INVALID_ACK.toError("应答的 MSA-2 与发出的 MSH-10 不一致"), ms);
     }

@@ -8,6 +8,7 @@ import io.dcmknife.core.hl7.Hl7ReceiverOptions.AckMode;
 import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeError;
 import io.dcmknife.core.result.KnifeException;
+import io.dcmknife.core.result.WarningCodes;
 import io.dcmknife.core.scp.ScpSummary;
 import io.dcmknife.core.scp.Startable;
 import java.io.EOFException;
@@ -18,6 +19,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -36,7 +38,7 @@ import org.slf4j.LoggerFactory;
  * HL7 模拟接收端：每条消息先原样保存，再按设置应答。事件和日志只含消息头中的类型、控制 ID，不含消息正文。
  *
  * <p>事件：{@code scp_started}；每条消息一个 {@code hl7_received}，在应答之后发出，这样按消息数自动退出时对方已拿到应答；
- * 每个连接结束时一个 {@code hl7_connection}。汇总中连接数记为 {@code associations}，已保存的消息数记为 {@code filesStored}。
+ * 每个连接结束时一个 {@code hl7_connection}；消息迟迟没有收完时发一次 {@code warning}。汇总中连接数记为 {@code associations}，已保存的消息数记为 {@code filesStored}。
  */
 public final class Hl7Receiver implements Startable {
   private static final Logger LOG = LoggerFactory.getLogger(Hl7Receiver.class);
@@ -44,7 +46,9 @@ public final class Hl7Receiver implements Startable {
   private static final int MAX_ID_LENGTH = 40;
   private static final long STOP_GRACE_MS = 3_000;
   private static final long CLOSE_GRACE_MS = 1_000;
+  private static final Duration STALL_WARNING = Duration.ofSeconds(30);
 
+  private final Duration stallWarning;
   private final Hl7ReceiverOptions options;
   private final EventSink events;
   private final Set<Socket> open = ConcurrentHashMap.newKeySet();
@@ -59,6 +63,12 @@ public final class Hl7Receiver implements Startable {
   private long startNanos;
 
   public Hl7Receiver(Hl7ReceiverOptions options, EventSink events) {
+    this(options, events, STALL_WARNING);
+  }
+
+  /** @param stallWarning 收到内容后这么久仍没有收完一条消息时提醒；测试中缩短 */
+  Hl7Receiver(Hl7ReceiverOptions options, EventSink events, Duration stallWarning) {
+    this.stallWarning = stallWarning;
     this.options = options;
     this.events = events;
   }
@@ -136,9 +146,15 @@ public final class Hl7Receiver implements Startable {
     String remote = socket.getInetAddress().getHostAddress() + ":" + socket.getPort();
     int messages = 0;
     KnifeError error = null;
+    boolean incomplete = false;
     try {
       socket.setTcpNoDelay(true);
       var reader = new Mllp.Reader(socket, Hl7Files.MAX_BYTES);
+      reader.onStall(stallWarning, () -> {
+        var w = WarningCodes.HL7_INCOMPLETE_MESSAGE.toWarning("来自 " + remote + "，"
+            + (reader.started() ? "没有 MLLP 结束符 0x1C" : "没有 MLLP 开始符 0x0B"));
+        events.emit(KnifeEvent.of("warning", data("code", w.code(), "message", w.message(), "hint", w.hint())));
+      });
       byte[] message;
       while (!stopped() && (message = reader.read(null)) != null) {
         messages++;
@@ -152,13 +168,17 @@ public final class Hl7Receiver implements Startable {
     } catch (Mllp.TooLargeException e) {
       error = ErrorCode.INVALID_ARGUMENT.toError(e.getMessage() + "，已断开连接");
     } catch (EOFException e) {
-      error = new KnifeError(ErrorCode.PEER_CLOSED.name(), "消息没有发完，对方就断开了连接", "查看对方接口日志");
+      incomplete = true;
+      error = new KnifeError(ErrorCode.PEER_CLOSED.name(), "消息没有收完连接就结束了，没有 MLLP 结束符 0x1C", "查看对方接口日志");
+    } catch (Mllp.UnframedException e) {
+      incomplete = true;
+      error = new KnifeError(ErrorCode.NOT_HL7.name(), e.getMessage() + "，对方没有按 MLLP 封包", "请对方按 MLLP 发送");
     } catch (IOException | RuntimeException e) {
       LOG.warn("HL7 连接 {} 出错：{}", remote, e.getClass().getSimpleName());
       error = ErrorCode.IO_ERROR.toError(e.getClass().getSimpleName());
     } finally {
       close(socket);
-      if (stopped()) {
+      if (stopped() && !incomplete) {
         error = null; // 停止时由本机关闭连接，不算对方的问题
       }
       if (error != null) {

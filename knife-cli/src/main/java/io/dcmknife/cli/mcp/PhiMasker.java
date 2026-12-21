@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import io.dcmknife.core.hl7.Hl7Charset;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -26,7 +27,7 @@ import org.dcm4che3.data.VR;
  *       {@code ***}，数组和嵌套对象逐项替换。
  *   <li>字符集诊断字段（含 {@code rawHex}、{@code decodings}）：被遮蔽的字段只保留结论（{@code validIn} 等），
  *       {@code rawHex} 换成 {@code ***（N 字节）}，各候选解码文本换成 {@code ***}。字段仍在，结果仍符合 schema。
- *   <li>HL7 消息的内容（含 {@code hl7Path} 的对象）：除 MSH 中用于路由和识别消息的字段外，{@code value} 换成
+ *   <li>HL7 消息的内容（含 {@code hl7Path} 的对象）：除 MSH 中用于路由和识别消息的字段外（这些字段含非 ASCII 字符时也遮蔽），{@code value} 换成
  *       {@code ***}，编码诊断的 {@code rawHex}、{@code decodings} 按字符集诊断字段的方式处理。
  *   <li>收到的影像路径（{@code file_stored} 事件的 {@code path}、get 结果的 {@code storedFiles}）：收图目录按
  *       {@code <根>/<患者ID>/<检查UID>/<序列UID>/<实例UID>.dcm} 存放，患者 ID 这一级目录名替换为 {@code ***}。
@@ -46,6 +47,7 @@ final class PhiMasker {
   /** 不遮蔽的 HL7 字段：发送和接收方、消息时间、类型、控制 ID、处理 ID、版本、字符集，以及两个分隔符定义。 */
   private static final Set<String> HL7_VISIBLE = Set.of("MSH-1", "MSH-2", "MSH-3", "MSH-4", "MSH-5", "MSH-6",
       "MSH-7", "MSH-9", "MSH-10", "MSH-11", "MSH-12", "MSH-18");
+  private static final List<String> HL7_HEADER_KEYS = List.of("type", "controlId", "version");
   /** 内容全部遮蔽的序列。 */
   private static final String WHOLE_SEQUENCE = "otherpatientidssequence";
 
@@ -101,13 +103,23 @@ final class PhiMasker {
           changed |= maskElementValues(obj.path("items"));
         }
       }
-      if (obj.path("hl7Path").isTextual() && !HL7_VISIBLE.contains(obj.path("hl7Path").asText())) {
+      if (obj.path("hl7Path").isTextual() && !hl7Visible(obj)) {
         if (obj.has("value")) {
           changed |= replace(obj, "value");
         }
         if (obj.has("rawHex")) {
           changed |= maskCharsetField(obj);
         }
+      }
+      // HL7 消息和事件：类型、控制 ID、版本取自 MSH，残缺的消息可能把其他字段错位到这里
+      for (String key : obj.has("controlId") || obj.has("segments") ? HL7_HEADER_KEYS : List.<String>of()) {
+        if (obj.path(key).isTextual() && !plainAscii(obj.path(key).asText())) {
+          changed |= replace(obj, key);
+        }
+      }
+      if (obj.has("verdict") && obj.path("declared").isTextual()
+          && obj.has("used") && !Hl7Charset.recognized(obj.path("declared").asText())) {
+        changed |= replace(obj, "declared");
       }
       if (obj.has("rawHex") && obj.path("decodings").isObject() && sensitive(obj)) {
         changed |= maskCharsetField(obj);
@@ -140,6 +152,20 @@ final class PhiMasker {
       }
     }
     return changed;
+  }
+
+  /** 可见字段的内容也要像消息头：只含 ASCII，MSH-18 须是编码名。 */
+  private static boolean hl7Visible(ObjectNode field) {
+    String path = field.path("hl7Path").asText();
+    if (!HL7_VISIBLE.contains(path) || field.has("rawHex")) {
+      return false;
+    }
+    String value = field.path("value").asText();
+    return plainAscii(value) && (!path.equals("MSH-18") || Hl7Charset.recognized(value.replace("~", "")));
+  }
+
+  private static boolean plainAscii(String value) {
+    return value.chars().allMatch(c -> c >= ' ' && c < 0x7F);
   }
 
   private static boolean maskReceivedPath(ObjectNode obj, String name) {

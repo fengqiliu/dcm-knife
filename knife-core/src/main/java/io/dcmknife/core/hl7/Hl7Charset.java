@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * MSH-18 的声明与实际字节的对照结果。编码名与 DICOM 字符集诊断相同（见 {@link CharsetCandidates}）。
@@ -26,15 +27,29 @@ public record Hl7Charset(String declared, Verdict verdict, String suggested, Str
   static final List<String> CANDIDATES = List.of(CharsetCandidates.UTF8, CharsetCandidates.GB18030,
       CharsetCandidates.GBK, CharsetCandidates.LATIN1);
 
+  /** 键已去掉空格、连字符和下划线。 */
   private static final Map<String, String> DECLARATIONS = Map.of(
-      "UNICODE UTF-8", CharsetCandidates.UTF8, "UTF-8", CharsetCandidates.UTF8, "UTF8", CharsetCandidates.UTF8,
-      "GB 18030-2000", CharsetCandidates.GB18030, "GB 18030", CharsetCandidates.GB18030,
-      "GB18030", CharsetCandidates.GB18030, "GBK", CharsetCandidates.GBK, "GB2312", CharsetCandidates.GBK,
-      "8859/1", CharsetCandidates.LATIN1);
+      "UNICODEUTF8", CharsetCandidates.UTF8, "UTF8", CharsetCandidates.UTF8,
+      "GB180302000", CharsetCandidates.GB18030, "GB180302005", CharsetCandidates.GB18030,
+      "GB180302022", CharsetCandidates.GB18030, "GB18030", CharsetCandidates.GB18030,
+      "GBK", CharsetCandidates.GBK, "GB2312", CharsetCandidates.GBK,
+      "8859/1", CharsetCandidates.LATIN1, "ISO88591", CharsetCandidates.LATIN1);
+  /** HL7 表 0211 中其他可能出现的编码名。 */
+  private static final Pattern OTHER_NAMES = Pattern.compile(
+      "ASCII|8859/\\d{1,2}|ISOIR\\d{1,3}|UNICODE|UNICODEUTF(16|32)|BIG5|CNS116431992|KSX1001|JISX02\\d\\d(1990)?");
+
+  private static String key(String declared) {
+    return declared.replaceAll("[ _-]", "").toUpperCase(Locale.ROOT);
+  }
 
   /** 声明对应的候选编码；ASCII 和不认识的声明返回 null。 */
   static String codeOf(String declared) {
-    return DECLARATIONS.get(declared.strip().toUpperCase(Locale.ROOT));
+    return DECLARATIONS.get(key(declared));
+  }
+
+  /** 是否是编码名。不是时可能是错位的其他字段内容，不应出现在说明文字和遮蔽后的结果中。 */
+  public static boolean recognized(String declared) {
+    return codeOf(declared) != null || OTHER_NAMES.matcher(key(declared)).matches();
   }
 
   static Charset charset(String code) {
@@ -60,6 +75,9 @@ public record Hl7Charset(String declared, Verdict verdict, String suggested, Str
     if (!hasNonAscii(raw)) {
       return null;
     }
+    if (truncatedUtf8(raw, 2, 3)) {
+      return CharsetCandidates.UTF8;
+    }
     // 少数汉字的 GBK 字节恰好也是合法的双字节 UTF-8（多为西里尔、阿拉伯字母），所以先看哪种编码解出汉字
     for (String code : List.of(CharsetCandidates.UTF8, CharsetCandidates.GB18030)) {
       if (decodesToChinese(code, raw)) {
@@ -67,6 +85,31 @@ public record Hl7Charset(String declared, Verdict verdict, String suggested, Str
       }
     }
     return CANDIDATES.stream().filter(c -> CharsetCandidates.strictlyValid(c, raw)).findFirst().orElse(null);
+  }
+
+  /**
+   * 内容是 UTF-8 中文，只是个别字符不完整（多为按字节数截断字段）。严格解码会失败，剩下的半个字符又常与后面的分隔符
+   * 凑成合法的 GB18030，容易误判。完整的汉字须不少于 {@code minimum} 个，且不少于残缺处的 {@code ratio} 倍。
+   */
+  static boolean truncatedUtf8(byte[] raw, int minimum, int ratio) {
+    int complete = 0;
+    int broken = 0;
+    for (int i = 0; i < raw.length; ) {
+      int b = raw[i] & 0xFF;
+      int length = b < 0x80 ? 1 : b >= 0xC2 && b <= 0xDF ? 2 : b >= 0xE0 && b <= 0xEF ? 3 : b >= 0xF0 && b <= 0xF4 ? 4 : 0;
+      int end = i + 1;
+      while (end < i + length && end < raw.length && (raw[end] & 0xC0) == 0x80) {
+        end++;
+      }
+      if (length == 0 || end < i + length) {
+        broken++;
+      } else if (length == 3) {
+        int cp = (b & 0x0F) << 12 | (raw[i + 1] & 0x3F) << 6 | raw[i + 2] & 0x3F;
+        complete += cp >= 0x4E00 && cp <= 0x9FFF ? 1 : 0;
+      }
+      i = end;
+    }
+    return broken > 0 && complete >= minimum && complete >= broken * ratio;
   }
 
   /** 声明可用于这段字节，但内容明显是另一种编码时返回后者，否则返回 null。 */

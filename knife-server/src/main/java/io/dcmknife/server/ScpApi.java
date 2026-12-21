@@ -279,7 +279,7 @@ final class ScpApi implements AutoCloseable {
             + (Boolean.TRUE.equals(data.get("ackSent")) ? "应答 " + data.get("ackCode") : "未应答");
         case "hl7_connection" -> data.get("remote") + " · 消息 " + data.get("messages") + " 条"
             + (data.get("error") instanceof Map<?, ?> e ? " · " + e.get("message") : "");
-        case "error" -> String.valueOf(data.get("message"));
+        case "error", "warning" -> String.valueOf(data.get("message"));
         default -> "";
       };
       recent.addFirst(new Entry(event.ts(), event.event(), detail,

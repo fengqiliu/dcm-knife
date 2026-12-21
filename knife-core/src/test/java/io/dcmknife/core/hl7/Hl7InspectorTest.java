@@ -95,7 +95,7 @@ class Hl7InspectorTest {
 
   @ParameterizedTest
   @CsvSource({"UNICODE UTF-8,UTF-8", "utf-8,UTF-8", "UTF8,UTF-8", "GB 18030-2000,GB18030", "GB 18030,GB18030",
-      "GB18030,GB18030", "GBK,GBK", "GB2312,GBK", "~GBK,GBK"})
+      "GB18030,GB18030", "GB18030-2000,GB18030", "GB 18030-2005,GB18030", "UNICODE UTF8,UTF-8", "GB-2312,GBK", "GBK,GBK", "GB2312,GBK", "~GBK,GBK"})
   void acceptsUsualDeclarations(String declared, String actual) {
     assertThat(inspect(declared, "张三", Charset.forName(actual)).charset().verdict()).isEqualTo(Verdict.OK);
   }
@@ -164,5 +164,41 @@ class Hl7InspectorTest {
   void shortGbTextThatIsAlsoValidUtf8IsNotMistaken() {
     assertThat(inspect("GB 18030-2000", "通", GB).charset().verdict()).isEqualTo(Verdict.OK);
     assertThat(inspect("", "通", GB).charset().suggested()).isEqualTo("GB18030");
+  }
+
+  /** 按字节数截断的字段会留下半个 UTF-8 字符：问题是截断，不是编码声明错误，后面的字段也不能错位。 */
+  @Test
+  void truncatedUtf8IsReportedAsTruncation() {
+    byte[] name = "欧阳测试".getBytes(UTF_8);
+    for (int cut = 1; cut <= 2; cut++) {
+      String latin = new String(name, 0, name.length - cut, java.nio.charset.StandardCharsets.ISO_8859_1);
+      byte[] raw = TestHl7.order("C1", "UNICODE UTF-8", latin).getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+      var m = Hl7Inspector.inspect(raw);
+      assertThat(m.charset().verdict()).isEqualTo(Verdict.OK);
+      assertThat(m.charset().used()).isEqualTo("ISO_IR 192");
+      assertThat(m.value("PID-5").orElseThrow()).startsWith("欧阳测");
+      assertThat(m.value("PID-7")).contains("19800101");
+      assertThat(m.findings()).singleElement().satisfies(f -> {
+        assertThat(f.code()).isEqualTo("BROKEN_CHARACTER");
+        assertThat(f.messageZh()).contains("PID-5", "截断").doesNotContain("欧阳");
+      });
+      assertThat(m.charset().fields().getFirst().rawHex()).startsWith("E6 AC A7").doesNotContain("EF BF BD");
+    }
+  }
+
+  @Test
+  void truncatedUtf8WithoutDeclarationStillSuggestsUtf8() {
+    byte[] name = "欧阳测试样本".getBytes(UTF_8);
+    String latin = new String(name, 0, name.length - 1, java.nio.charset.StandardCharsets.ISO_8859_1);
+    var m = Hl7Inspector.inspect(TestHl7.order("C1", "", latin).getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+    assertThat(m.charset().verdict()).isEqualTo(Verdict.UNDECLARED_NON_ASCII);
+    assertThat(m.charset().suggested()).isEqualTo("ISO_IR 192");
+  }
+
+  @Test
+  void unrecognizedDeclarationIsNotRepeatedInTheExplanation() {
+    var m = inspect("张三", "李四", UTF_8);
+    assertThat(m.charset().verdict()).isEqualTo(Verdict.MISMATCH_SUSPECTED);
+    assertThat(m.charset().messageZh()).contains("无法识别").doesNotContain("张三");
   }
 }

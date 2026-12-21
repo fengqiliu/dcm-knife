@@ -36,6 +36,15 @@ final class Mllp {
     out.flush();
   }
 
+  /** 收到了内容，但其中没有消息开始符：对方没有按 MLLP 封包。 */
+  static final class UnframedException extends IOException {
+    private static final long serialVersionUID = 1L;
+
+    UnframedException(int bytes) {
+      super("收到 " + bytes + " 字节，但没有 MLLP 开始符 0x0B");
+    }
+  }
+
   /** 从一个连接上依次读取消息。 */
   static final class Reader {
     private final Socket socket;
@@ -44,7 +53,11 @@ final class Mllp {
     private final byte[] buffer = new byte[8192];
     private int position;
     private int length;
+    /** 正在读取的一条：是否已收到开始符，以及开始符之前空白以外的字节数。 */
     private boolean started;
+    private int unframed;
+    private Duration stallLimit;
+    private Runnable onStall;
 
     Reader(Socket socket, int maxBytes) throws IOException {
       this.socket = socket;
@@ -52,69 +65,94 @@ final class Mllp {
       this.maxBytes = maxBytes;
     }
 
+    /** 不限时读取时，收到部分内容后这么久没有新的内容就调用一次 {@code action}（每条消息最多一次），然后继续等待。 */
+    void onStall(Duration limit, Runnable action) {
+      stallLimit = limit;
+      onStall = action;
+    }
+
+    boolean started() {
+      return started;
+    }
+
     /**
-     * 读取下一条消息。读到 {@code 0x1C} 就返回，不等后面的 CR：有的实现不发它。
+     * 读取下一条消息。读到 {@code 0x1C} 就返回，不等后面的 CR：有的实现不发它。连接被重置与正常断开同样看待。
      *
      * @param limit 收完整条消息的总时限，null 表示不限
      * @return 对方在两条消息之间断开时为 null
      * @throws EOFException 消息没有发完就断开
+     * @throws UnframedException 断开前收到了内容，但没有开始符
      * @throws SocketTimeoutException 到时仍没有收完
      */
     byte[] read(Duration limit) throws IOException {
-      try {
-        return readFrame(limit);
-      } catch (SocketException e) {
-        // 连接被重置，与正常断开同样看待：要紧的是断在两条消息之间还是一条消息当中
-        if (started) {
-          throw new EOFException("消息没有发完，连接已断开");
-        }
-        return null;
-      }
-    }
-
-    private byte[] readFrame(Duration limit) throws IOException {
       started = false;
+      unframed = 0;
       long deadline = limit == null ? 0 : System.nanoTime() + limit.toNanos();
+      boolean stalled = false;
       int skipped = 0;
-      int b;
-      while ((b = next(limit != null, deadline)) != START_BLOCK) {
-        if (b < 0) {
-          return null;
-        }
-        if (++skipped > maxBytes) {
-          throw new TooLargeException(maxBytes);
-        }
-      }
-      started = true;
       var message = new ByteArrayOutputStream();
-      while ((b = next(limit != null, deadline)) != END_BLOCK) {
-        if (b < 0) {
-          throw new EOFException("消息没有发完，连接已断开");
+      while (true) {
+        if (position == length) {
+          boolean watch = limit == null && onStall != null && !stalled && (started || unframed > 0);
+          boolean more;
+          try {
+            more = fill(limit != null ? remaining(deadline) : watch ? millis(stallLimit.toNanos()) : 0);
+          } catch (SocketTimeoutException e) {
+            if (!watch) {
+              throw e;
+            }
+            stalled = true;
+            onStall.run();
+            continue;
+          } catch (SocketException e) {
+            more = false;
+          }
+          if (!more) {
+            if (started) {
+              throw new EOFException("消息没有发完，连接已断开");
+            }
+            if (unframed > 0) {
+              throw new UnframedException(unframed);
+            }
+            return null;
+          }
+          continue;
         }
-        if (message.size() >= maxBytes) {
-          throw new TooLargeException(maxBytes);
+        int b = buffer[position++] & 0xFF;
+        if (started) {
+          if (b == END_BLOCK) {
+            return message.toByteArray();
+          }
+          if (message.size() >= maxBytes) {
+            throw new TooLargeException(maxBytes);
+          }
+          message.write(b);
+        } else if (b == START_BLOCK) {
+          started = true;
+        } else {
+          unframed += b > ' ' ? 1 : 0;
+          if (++skipped > maxBytes) {
+            throw new TooLargeException(maxBytes);
+          }
         }
-        message.write(b);
       }
-      return message.toByteArray();
     }
 
-    /** 对方是否已经断开；最多等 {@code wait}，期间收到的内容留给下一次 {@link #read}。 */
+    /**
+     * 对方是否已经断开，最多等 {@code wait}。用在发送下一条之前：此时收到的内容只可能是前面消息的多余应答，直接丢弃，
+     * 不能当成下一条的应答。
+     */
     boolean closedByPeer(Duration wait) {
       long deadline = System.nanoTime() + wait.toNanos();
       try {
-        while (true) {
-          // 只有封包末尾的 CR 时继续等：它总在断开之前到达
-          while (position < length && buffer[position] == '\r') {
-            position++;
-          }
-          if (position < length) {
-            return false;
-          }
-          if (!fill(true, deadline)) {
+        do {
+          // 至少读一次：等待时间很短时，也要能发现已经到达的断开
+          if (!fill(Math.max(1, millis(deadline - System.nanoTime())))) {
             return true;
           }
-        }
+        } while (System.nanoTime() < deadline);
+        position = length;
+        return false;
       } catch (SocketTimeoutException e) {
         return false;
       } catch (IOException e) {
@@ -122,25 +160,25 @@ final class Mllp {
       }
     }
 
-    private int next(boolean limited, long deadline) throws IOException {
-      if (position == length && !fill(limited, deadline)) {
-        return -1;
+    private static int remaining(long deadline) throws SocketTimeoutException {
+      long left = deadline - System.nanoTime();
+      if (left <= 0) {
+        throw new SocketTimeoutException("没有在时限内收到完整的消息");
       }
-      return buffer[position++] & 0xFF;
+      return millis(left);
     }
 
-    private boolean fill(boolean limited, long deadline) throws IOException {
-      int timeout = 0;
-      if (limited) {
-        long left = (deadline - System.nanoTime()) / 1_000_000;
-        if (left <= 0) {
-          throw new SocketTimeoutException("没有在时限内收到完整的消息");
-        }
-        timeout = (int) Math.min(left, Integer.MAX_VALUE);
-      }
-      socket.setSoTimeout(timeout);
-      int n = in.read(buffer);
+    /** 向上取整：soTimeout 为 0 表示不限时。 */
+    private static int millis(long nanos) {
+      return (int) Math.min(Math.max(0, (nanos + 999_999) / 1_000_000), Integer.MAX_VALUE);
+    }
+
+    /** 读入一批字节，返回 false 表示对方已断开。{@code timeoutMs} 为 0 时不限时。 */
+    private boolean fill(int timeoutMs) throws IOException {
       position = 0;
+      length = 0;
+      socket.setSoTimeout(timeoutMs);
+      int n = in.read(buffer);
       length = Math.max(n, 0);
       return n >= 0;
     }

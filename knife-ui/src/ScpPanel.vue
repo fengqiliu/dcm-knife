@@ -29,7 +29,7 @@ const labels = {
   scp_started: '已启动', scp_stopped: '已停止', association: '关联', file_stored: '已接收', store_failed: '接收失败',
   mwl_query: '查询', qr_query: '查询', qr_retrieve: '获取', index_progress: '索引完成', error: '错误',
   commit_request: '承诺请求', commit_report: '承诺回报', mpps_received: 'MPPS',
-  hl7_received: '消息', hl7_connection: '连接结束'
+  hl7_received: '消息', hl7_connection: '连接结束', warning: '提醒'
 }
 const replyModes = { same: '原关联', new: '新开关联' }
 // 承诺记录：每个请求一行，按 Transaction UID 合并请求与回报（事件从新到旧）

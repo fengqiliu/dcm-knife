@@ -39,6 +39,8 @@ public final class Hl7Inspector {
     } else if (declared == null) {
       verdict = Verdict.UNDECLARED_NON_ASCII;
       suggested = detected;
+    } else if (CharsetCandidates.UTF8.equals(code) && Hl7Charset.truncatedUtf8(message, 1, 1)) {
+      verdict = Verdict.OK; // 声明没有错，残缺的字符由 findings 指出
     } else if (code == null || !CharsetCandidates.strictlyValid(code, message)) {
       verdict = Verdict.MISMATCH_SUSPECTED;
       suggested = detected;
@@ -51,13 +53,15 @@ public final class Hl7Inspector {
         : verdict == Verdict.NO_NON_ASCII ? CharsetCandidates.UTF8 : CharsetCandidates.LATIN1;
 
     List<Segment> segments = parse(message, used);
-    var charset = new Hl7Charset(declared, verdict, suggested, used, textFields(segments, used),
+    List<TextField> textFields = textFields(message, used);
+    var charset = new Hl7Charset(declared, verdict, suggested, used, textFields,
         describe(verdict, declared, suggested));
     var parsed = new Hl7Message(null, null, null, charset, List.of(), segments);
     String type = parsed.value("MSH-9").orElse(null);
     String controlId = parsed.value("MSH-10").orElse(null);
     String version = parsed.value("MSH-12").orElse(null);
-    return new Hl7Message(type, controlId, version, charset, findings(type, controlId, version, segments), segments);
+    return new Hl7Message(type, controlId, version, charset, findings(type, controlId, version, segments, broken(message, segments, used)),
+        segments);
   }
 
   /** MSH-18 第一个非空的重复。 */
@@ -102,11 +106,29 @@ public final class Hl7Inspector {
     }
   }
 
-  private static List<TextField> textFields(List<Segment> segments, String used) {
+  /**
+   * 拆分时所用的编码。UTF-8 汉字的字节不会等于分隔符，可按 Latin-1 逐字节拆分，这样能原样取回残缺字符的字节；
+   * GBK、GB18030 必须先解码。
+   */
+  private static String splittable(String used) {
+    return used.equals(CharsetCandidates.UTF8) ? CharsetCandidates.LATIN1 : used;
+  }
+
+  /** 解码后有替换字符的字段位置。 */
+  private static List<String> broken(byte[] message, List<Segment> segments, String used) {
+    if (!used.equals(CharsetCandidates.UTF8) || CharsetCandidates.strictlyValid(used, message)) {
+      return List.of();
+    }
+    return segments.stream().flatMap(s -> s.fields().stream()).filter(f -> f.value().contains("\uFFFD"))
+        .map(Field::hl7Path).distinct().toList();
+  }
+
+  private static List<TextField> textFields(byte[] message, String used) {
+    String splitCode = splittable(used);
     List<TextField> out = new ArrayList<>();
-    for (Segment s : segments) {
+    for (Segment s : parse(message, splitCode)) {
       for (Field f : s.fields()) {
-        byte[] raw = f.value().getBytes(Hl7Charset.charset(used));
+        byte[] raw = f.value().getBytes(Hl7Charset.charset(splitCode));
         if (!Hl7Charset.hasNonAscii(raw)) {
           continue;
         }
@@ -129,6 +151,9 @@ public final class Hl7Inspector {
   private static String describe(Verdict verdict, String declared, String suggested) {
     String advice = suggested == null ? "没有候选编码能完整解码，请对照各编码的解码结果人工判断"
         : "内容更像 " + Hl7Charset.displayName(suggested);
+    if (verdict == Verdict.MISMATCH_SUSPECTED && !Hl7Charset.recognized(declared)) {
+      return "MSH-18 的编码声明无法识别；" + advice;
+    }
     return switch (verdict) {
       case NO_NON_ASCII -> "消息全是 ASCII，不涉及编码问题";
       case OK -> "MSH-18 声明的 " + declared + " 与内容一致";
@@ -137,7 +162,8 @@ public final class Hl7Inspector {
     };
   }
 
-  private static List<Finding> findings(String type, String controlId, String version, List<Segment> segments) {
+  private static List<Finding> findings(String type, String controlId, String version, List<Segment> segments,
+      List<String> broken) {
     List<Finding> out = new ArrayList<>();
     if (type == null) {
       out.add(new Finding("MISSING_MESSAGE_TYPE", "缺少 MSH-9 消息类型，接收方通常会拒收"));
@@ -147,6 +173,9 @@ public final class Hl7Inspector {
     }
     if (version == null) {
       out.add(new Finding("MISSING_VERSION", "缺少 MSH-12 版本号，接收方可能拒收"));
+    }
+    if (!broken.isEmpty()) {
+      out.add(new Finding("BROKEN_CHARACTER", String.join("、", broken) + " 含不完整的 UTF-8 字符，多为发送方按字节数截断了字段"));
     }
     long invalid = segments.stream().filter(s -> s.name().equals(Hl7Message.INVALID_SEGMENT)).count();
     if (invalid > 0) {

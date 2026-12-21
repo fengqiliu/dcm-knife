@@ -1,9 +1,11 @@
 package io.dcmknife.core.hl7;
 
+import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeError;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * 发送结果，每条消息一项。
@@ -38,8 +40,16 @@ public record Hl7SendResult(String target, int total, int accepted, int rejected
     return (int) items.stream().filter(i -> i.outcome() == outcome).count();
   }
 
-  /** 第一条未成功消息的错误；全部成功时为空。 */
+  /**
+   * 整次发送的错误，全部成功时为空。“结果未知”优先，因为它决定了能不能重发；其次是手动停止；否则为第一条未成功消息的错误。
+   */
   public Optional<KnifeError> error() {
-    return items.stream().map(Item::error).filter(Objects::nonNull).findFirst();
+    return first(i -> i.outcome() == Outcome.UNKNOWN)
+        .or(() -> first(i -> i.error() != null && ErrorCode.STOPPED.name().equals(i.error().code())))
+        .or(() -> first(i -> true));
+  }
+
+  private Optional<KnifeError> first(Predicate<Item> filter) {
+    return items.stream().filter(filter).map(Item::error).filter(Objects::nonNull).findFirst();
   }
 }

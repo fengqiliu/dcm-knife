@@ -240,4 +240,69 @@ class Hl7SenderIT {
     assertThatExceptionOfType(KnifeException.class).isThrownBy(() -> Hl7Sender.load(List.of(one, bad)))
         .extracting(KnifeException::code).isEqualTo(ErrorCode.NOT_HL7);
   }
+
+  /** 对方可能在任意一条应答后断开（按连接计数或空闲超时），不只是第一条之后。 */
+  @Test
+  void reconnectsWhenThePeerClosesLater() {
+    try (var peer = TestMllpPeer.start((n, message, socket) -> {
+      Thread.sleep(50);
+      TestMllpPeer.send(socket, TestMllpPeer.ack("AA", TestMllpPeer.controlId(message)));
+      if (n % 2 == 0) {
+        socket.close();
+      }
+    })) {
+      var r = send(peer.port(), "C1", "C2", "C3", "C4", "C5", "C6");
+      assertThat(r.accepted()).as(r.toString()).isEqualTo(6);
+      assertThat(peer.received()).hasSize(6);
+    }
+  }
+
+  /** 增强应答模式的对方会在 CA 之后再发一次 AA 或 AE，不能当成下一条的应答。 */
+  @Test
+  void secondAckOfAnEarlierMessageIsNotTakenForTheNext() {
+    try (var peer = TestMllpPeer.start((n, message, socket) -> {
+      String id = TestMllpPeer.controlId(message);
+      TestMllpPeer.send(socket, TestMllpPeer.ack(n == 1 ? "CA" : "AA", id));
+      if (n == 1) {
+        TestMllpPeer.send(socket, TestMllpPeer.ack("AE", id));
+      }
+    })) {
+      assertThat(outcomes(send(peer.port(), "C1", "C2", ""))).containsOnly(Outcome.ACCEPTED);
+    }
+    try (var peer = TestMllpPeer.start((n, message, socket) -> {
+      if (n == 1) {
+        TestMllpPeer.send(socket, TestMllpPeer.ack("CA", "C1"));
+      } else {
+        TestMllpPeer.send(socket, TestMllpPeer.ack("AE", "C1")); // 迟到的第二次应答
+        TestMllpPeer.send(socket, TestMllpPeer.ack("AA", TestMllpPeer.controlId(message)));
+      }
+    })) {
+      assertThat(outcomes(send(peer.port(), "C1", "C2"))).containsOnly(Outcome.ACCEPTED);
+    }
+  }
+
+  @Test
+  void unknownOutcomeTakesPrecedenceOverRejection() {
+    try (var peer = TestMllpPeer.start((n, message, socket) -> {
+      if (n == 1) {
+        TestMllpPeer.send(socket, TestMllpPeer.ack("AE", "C1"));
+      }
+    })) {
+      var r = send(peer.port(), QUICK.withResponseMs(300), orders("C1", "C2"));
+      assertThat(outcomes(r)).containsExactly(Outcome.REJECTED, Outcome.UNKNOWN);
+      assertError(r, ErrorCode.HL7_ACK_TIMEOUT);
+    }
+  }
+
+  @Test
+  void replyWithoutMllpFramingIsAnInvalidAck() {
+    try (var peer = TestMllpPeer.start((n, message, socket) -> {
+      TestMllpPeer.raw(socket, "HTTP/1.1 400 Bad Request\r\n\r\n");
+      socket.close();
+    })) {
+      var r = send(peer.port(), "C1");
+      assertThat(outcomes(r)).containsExactly(Outcome.UNKNOWN);
+      assertError(r, ErrorCode.HL7_INVALID_ACK);
+    }
+  }
 }

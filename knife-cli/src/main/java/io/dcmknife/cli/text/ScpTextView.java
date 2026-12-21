@@ -67,8 +67,9 @@ public final class ScpTextView {
         case "store_failed" -> "拒收 " + d.get("sopInstanceUid") + "：状态 " + d.get("status") + " "
             + d.get("messageZh");
         case "hl7_received" -> hl7(d);
-        case "hl7_connection" -> d.get("error") == null ? null : "连接 " + d.get("remote") + " 出错："
-            + message(d.get("error"));
+        case "hl7_connection" -> d.get("error") != null
+            ? "连接 " + d.get("remote") + " 出错：" + message(d.get("error"))
+            : Integer.valueOf(0).equals(d.get("messages")) ? "连接 " + d.get("remote") + " 已断开，没有收到消息" : null;
         case "association" -> Boolean.TRUE.equals(d.get("outbound"))
             ? outbound((AssociationReport) d.get("report"))
             : association((AssociationReport) d.get("report"));

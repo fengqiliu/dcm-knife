@@ -258,4 +258,26 @@ class PhiMaskerTest {
       ContractAssertions.assertValid("hl7", r.structured());
     }
   }
+
+  /** 残缺消息的字段可能错位，落到平时不遮蔽的 MSH 字段和编码声明里。 */
+  @Test
+  void shiftedHl7ContentInHeaderFieldsIsMasked() throws Exception {
+    Files.createDirectories(home.resolve("data"));
+    Path file = Files.writeString(home.resolve("data/a.hl7"),
+        "MSH|^~\\&|HIS|H1|RIS|R1|2026||ORM^O01|C1|P|2.4||||||张三\rPID|1||P1001\r"
+        + "MSH|^~\\&|HIS|H1|李四|R1|2026||ORM^O01|王五|P|2.4||||||ZHANG SAN\rPID|1||P1001\r");
+    ToolResult r = call(tools(false), "hl7_dump", "{\"paths\":[\"" + CommandToolsTest.json(file) + "\"]}");
+    assertThat(r.structured().toString()).doesNotContain("张三", "李四", "王五", "ZHANG", TestHl7.PATIENT_ID);
+    ContractAssertions.assertValid("hl7", r.structured());
+  }
+
+  /** 审查中发现的泄漏路径：LF 分段加 MLLP 封包时各段曾并入 MSH。 */
+  @Test
+  void lfSeparatedMllpCaptureIsMasked() throws Exception {
+    Files.createDirectories(home.resolve("data"));
+    Path file = Files.writeString(home.resolve("data/a.hl7"),
+        "\u000BMSH|^~\\&|HIS|H1|RIS|R1|2026||ORM^O01|C1|P|2.4|\nPID|1||P1001||张三\n\u001C\r");
+    ToolResult r = call(tools(false), "hl7_dump", "{\"paths\":[\"" + CommandToolsTest.json(file) + "\"]}");
+    assertThat(r.structured().toString()).doesNotContain("张三", TestHl7.PATIENT_ID).contains("PID-5");
+  }
 }

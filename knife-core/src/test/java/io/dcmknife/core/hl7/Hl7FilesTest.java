@@ -77,4 +77,28 @@ class Hl7FilesTest {
     }
     assertCode(ErrorCode.INVALID_ARGUMENT, () -> Hl7Files.read(huge));
   }
+
+  /** MLLP 结尾的 0x1C 0x0D 自带一个 CR，不能因此把 LF 分段的消息当成 CR 分段。 */
+  @ParameterizedTest
+  @ValueSource(strings = {"\u000B%s\u001C\r", "%s\r", "%s\r\n", "\u000B%s\u001C\r\u000B%s\u001C\r"})
+  void lfSeparatedMessagesSurviveStrayCarriageReturns(String wrapper) {
+    String lf = ORDER.replace("\r", "\n");
+    String content = wrapper.replace("%s", lf);
+    assertThat(Hl7Files.split(content.getBytes(UTF_8))).isNotEmpty()
+        .allSatisfy(m -> assertThat(m).isEqualTo(ORDER.getBytes(UTF_8)));
+  }
+
+  @Test
+  void separatesMessagesWithDifferentLineEndings() {
+    String second = TestHl7.order("C2", "UNICODE UTF-8", "李四");
+    assertThat(Hl7Files.split((ORDER.replace("\r", "\n") + second).getBytes(UTF_8)))
+        .containsExactly(ORDER.getBytes(UTF_8), second.getBytes(UTF_8));
+  }
+
+  @Test
+  void separatesFramesWithoutAFinalSegmentTerminator() {
+    String bare = ORDER.stripTrailing();
+    assertThat(Hl7Files.split(("\u000B" + bare + "\u001C\r\u000B" + bare + "\u001C\r").getBytes(UTF_8)))
+        .containsExactly(ORDER.getBytes(UTF_8), ORDER.getBytes(UTF_8));
+  }
 }

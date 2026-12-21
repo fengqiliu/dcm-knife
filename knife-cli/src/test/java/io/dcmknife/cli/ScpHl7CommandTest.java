@@ -58,4 +58,23 @@ class ScpHl7CommandTest {
     assertThat(CliHarness.run("scp", "hl7", "--ack", "xx", "--format", "json").exitCode()).isEqualTo(2);
     assertThat(CliHarness.run("scp", "hl7", "--ack-delay", "301", "--format", "json").exitCode()).isEqualTo(2);
   }
+
+  /** 使用说明让人看“有连接但没有消息”，文本模式必须显示出来。 */
+  @Test
+  void textModeShowsConnectionsWithoutMessages(@TempDir Path dir) throws Exception {
+    var h = CliHarness.withHome(dir.resolve("home"));
+    int port = io.dcmknife.testing.TestScp.freePort();
+    var proc = h.runAsync("scp", "hl7", "--port", String.valueOf(port), "--bind", "127.0.0.1", "--max-associations",
+        "1", "--duration", "15");
+    long deadline = System.nanoTime() + 5_000_000_000L;
+    while (true) {
+      try (var socket = new java.net.Socket("127.0.0.1", port)) {
+        break;
+      } catch (java.net.ConnectException e) {
+        assertThat(System.nanoTime()).isLessThan(deadline);
+        Thread.sleep(50);
+      }
+    }
+    assertThat(proc.await(Duration.ofSeconds(20)).stdout()).contains("没有收到消息");
+  }
 }
