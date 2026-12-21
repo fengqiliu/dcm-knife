@@ -260,6 +260,20 @@ class Hl7ReceiverIT {
     assertThat(summary.associations()).isEqualTo(1);
   }
 
+  /** 应答延迟比空闲时限长时，要等应答发出后才开始计空闲。 */
+  @Test
+  void idleTimeoutWaitsForTheDelayedAck() {
+    var condition = new ScpExitCondition(null, null, Duration.ofSeconds(1), null);
+    var sink = ScpRunner.counting(condition, events::add);
+    var r = new Hl7Receiver(new Hl7ReceiverOptions("DCMKNIFE", "127.0.0.1", 0, dir(), AckMode.AA,
+        Duration.ofSeconds(2)), sink);
+    var run = CompletableFuture.supplyAsync(() -> new ScpRunner().runUntil(List.of(r), condition, sink, List.of()));
+    await(() -> !data("scp_started").isEmpty());
+    var sent = send(r.port(), QUICK, order("C1"));
+    assertThat(sent.accepted()).as(sent.toString()).isEqualTo(1);
+    assertThat(run.join().exitReason()).isEqualTo(ScpExitCondition.IDLE_TIMEOUT);
+  }
+
   @Test
   void connectionsCountTowardsTheAssociationLimit() {
     var condition = new ScpExitCondition(null, 1, null, null);

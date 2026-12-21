@@ -74,6 +74,9 @@ public final class ScpRunner {
           reason = stopReason;
           break;
         }
+        if (started.stream().anyMatch(Startable::busy)) {
+          cond.onActivity();
+        }
         Optional<String> reached = cond.reached(Instant.now());
         if (reached.isPresent()) {
           reason = reached.get();
