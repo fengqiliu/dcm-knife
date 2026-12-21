@@ -89,6 +89,7 @@ public final class UiServer implements AutoCloseable {
       QueryApi.register(cfg, nodes, settings, reports, tasks, scope, paths.data().resolve("retrieved"));
       files.register(cfg);
       taskApi.register(cfg);
+      new Hl7Api(nodes, tasks, scope).register(cfg);
       scps.register(cfg);
       cfg.routes.get("/api/activity", ctx -> {
         var running = new ArrayList<>(scps.running());

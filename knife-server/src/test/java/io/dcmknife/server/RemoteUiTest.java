@@ -49,7 +49,7 @@ class RemoteUiTest {
         var http = HttpClient.newHttpClient()) {
       base = server.url();
       client = http;
-      for (String api : List.of("/files/roots", "/diagnosis", "/nodes", "/tasks", "/scp/store", "/scp/qr")) {
+      for (String api : List.of("/files/roots", "/diagnosis", "/nodes", "/tasks", "/scp/store", "/scp/qr", "/scp/hl7")) {
         assertThat(send(api, null).statusCode()).as(api).isEqualTo(401);
       }
       assertThat(send("/query/find", Map.of()).statusCode()).isEqualTo(401);
@@ -57,6 +57,8 @@ class RemoteUiTest {
       assertThat(send("/tasks/gen", Map.of()).statusCode()).isEqualTo(401);
       assertThat(send("/tasks/commit", Map.of()).statusCode()).isEqualTo(401);
       assertThat(send("/tasks/mpps", Map.of()).statusCode()).isEqualTo(401);
+      assertThat(send("/tasks/hl7", Map.of()).statusCode()).isEqualTo(401);
+      assertThat(send("/hl7/inspect", Map.of()).statusCode()).isEqualTo(401);
       assertThat(send("/session/login", Map.of("token", "wrong")).statusCode()).isEqualTo(401);
       var login = send("/session/login", Map.of("token", token));
       session = json.readTree(login.body()).path("session").asText();
@@ -71,6 +73,12 @@ class RemoteUiTest {
           .statusCode()).isEqualTo(403);
       assertThat(send("/tasks/edit", Map.of("inputs", List.of(home.toString()))).statusCode()).isEqualTo(403);
       assertThat(send("/tasks/commit", Map.of("inputs", List.of(home.toString()), "node", "pacs")).statusCode())
+          .isEqualTo(403);
+      String outside = home.resolve("outside.hl7").toString();
+      assertThat(send("/hl7/inspect", Map.of("path", outside)).statusCode()).isEqualTo(403);
+      assertThat(send("/tasks/hl7", Map.of("target", "127.0.0.1:1", "inputs", List.of(outside))).statusCode())
+          .isEqualTo(403);
+      assertThat(send("/scp/hl7/start", Map.of("aet", "RIS", "port", 0, "path", home.toString())).statusCode())
           .isEqualTo(403);
       assertThat(send("/files/download", Map.of("paths", List.of(home.toString()))).statusCode()).isEqualTo(403);
       var dataset = TestDicom.ct().attributes();

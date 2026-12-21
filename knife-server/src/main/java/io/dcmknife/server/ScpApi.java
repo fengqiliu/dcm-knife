@@ -8,6 +8,8 @@ import io.dcmknife.core.diag.AssociationReport;
 import io.dcmknife.core.diag.DiagnosisStore;
 import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.event.KnifeEvent;
+import io.dcmknife.core.hl7.Hl7Receiver;
+import io.dcmknife.core.hl7.Hl7ReceiverOptions;
 import io.dcmknife.core.mwl.MwlScp;
 import io.dcmknife.core.mwl.MwlScpOptions;
 import io.dcmknife.core.mwl.WorklistEditor;
@@ -19,6 +21,7 @@ import io.dcmknife.core.result.ErrorCode;
 import io.dcmknife.core.result.KnifeException;
 import io.dcmknife.core.scp.ScpBase;
 import io.dcmknife.core.scp.ScpSummary;
+import io.dcmknife.core.scp.Startable;
 import io.dcmknife.core.scp.StorageScp;
 import io.dcmknife.core.scp.StorageScpOptions;
 import io.dcmknife.core.stgcmt.CommitFaults;
@@ -40,7 +43,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * 三个本机监听器（Storage、MWL、QR）独立启停。每次启动使用新的日志，隔离旧关联的迟到事件。
+ * 四个本机监听器（Storage、MWL、QR、HL7）独立启停。每次启动使用新的日志，隔离旧关联的迟到事件。
  * Storage 与 QR 共用一个索引库：Storage 收到的文件立即写入索引。QR 的索引同步在后台线程进行，进度见快照的 index。
  */
 final class ScpApi implements AutoCloseable {
@@ -52,6 +55,7 @@ final class ScpApi implements AutoCloseable {
   final Listener storage;
   final Listener mwl;
   final Listener qr;
+  final Listener hl7;
   private QrIndex index;
   /** 创建 QR 服务；测试中替换以模拟启动失败。 */
   QrFactory qrFactory = QrScp::new;
@@ -72,6 +76,7 @@ final class ScpApi implements AutoCloseable {
     storage = new Listener("store", scope.defaultPath(paths.received(), "received"));
     mwl = new Listener("mwl", scope.defaultPath(paths.mwl().resolve("worklist.json"), "mwl/worklist.json"));
     qr = new Listener("qr", scope.defaultPath(paths.received(), "received"));
+    hl7 = new Listener("hl7", scope.defaultPath(paths.data().resolve("hl7"), "hl7"));
   }
 
   private record Edit(String path, WorklistEditor.Document document) {}
@@ -92,7 +97,7 @@ final class ScpApi implements AutoCloseable {
       var edit = UiServer.body(ctx, Edit.class);
       ctx.json(WorklistEditor.save(scope.path(edit.path()), edit.document()));
     });
-    for (Listener listener : List.of(storage, mwl, qr)) {
+    for (Listener listener : List.of(storage, mwl, qr, hl7)) {
       String base = "/api/scp/" + listener.kind;
       cfg.routes.get(base, ctx -> ctx.json(listener.snapshot()));
       cfg.routes.post(base + "/start", ctx -> ctx.json(listener.start(UiServer.body(ctx, Options.class))));
@@ -107,6 +112,7 @@ final class ScpApi implements AutoCloseable {
     if (storage.working()) names.add("Storage 模拟服务");
     if (mwl.working()) names.add("MWL 模拟服务");
     if (qr.working()) names.add("QR 模拟服务");
+    if (hl7.working()) names.add("HL7 模拟服务");
     return names;
   }
 
@@ -123,7 +129,7 @@ final class ScpApi implements AutoCloseable {
   public void close() {
     Throwable failure = null;
     try {
-      for (Listener listener : List.of(storage, mwl, qr)) {
+      for (Listener listener : List.of(storage, mwl, qr, hl7)) {
         try {
           listener.close();
         } catch (RuntimeException | Error e) {
@@ -151,9 +157,14 @@ final class ScpApi implements AutoCloseable {
   }
 
   /**
-   * 启动请求。{@code commit} 只用于 store，缺省为启用存储承诺、auto 回报；{@code mpps} 只用于 mwl，缺省为启用。
+   * 启动请求。{@code commit} 只用于 store，缺省为启用存储承诺、auto 回报；{@code mpps} 只用于 mwl，缺省为启用；
+   * {@code ack}、{@code ackDelay}（秒）只用于 hl7，含义同 scp hl7 的选项。
    */
-  record Options(String aet, Integer port, String path, Commit commit, Boolean mpps) {
+  record Options(String aet, Integer port, String path, Commit commit, Boolean mpps, String ack, Integer ackDelay) {
+    Options(String aet, Integer port, String path, Commit commit, Boolean mpps) {
+      this(aet, port, path, commit, mpps, null, null);
+    }
+
     Options(String aet, Integer port, String path) {
       this(aet, port, path, null, null);
     }
@@ -171,7 +182,7 @@ final class ScpApi implements AutoCloseable {
 
   /** 快照中带出原始字段的事件。 */
   private static final Set<String> WITH_DATA = Set.of("scp_started", "commit_request", "commit_report",
-      "mpps_received");
+      "mpps_received", "hl7_received");
 
   static CommitOptions commitOptions(Commit c) {
     if (c == null) {
@@ -263,6 +274,11 @@ final class ScpApi implements AutoCloseable {
             + data.get("succeeded") + " · 失败 " + data.get("failed");
         case "mpps_received" -> data.get("callingAet") + " · " + ("create".equals(data.get("op")) ? "N-CREATE"
             : "N-SET") + " · " + data.get("status") + " · " + data.get("responseStatus");
+        case "hl7_received" -> data.get("remote") + " · " + data.getOrDefault("type", "无法识别") + " · 控制 ID "
+            + data.getOrDefault("controlId", "无") + " · "
+            + (Boolean.TRUE.equals(data.get("ackSent")) ? "应答 " + data.get("ackCode") : "未应答");
+        case "hl7_connection" -> data.get("remote") + " · 消息 " + data.get("messages") + " 条"
+            + (data.get("error") instanceof Map<?, ?> e ? " · " + e.get("message") : "");
         case "error" -> String.valueOf(data.get("message"));
         default -> "";
       };
@@ -286,9 +302,9 @@ final class ScpApi implements AutoCloseable {
   final class Listener {
     private final String kind;
     private Path path;
-    private ScpBase active;
+    private Startable active;
     /** 正在停止的服务：停止可能要等后台工作十几秒，期间不持锁，快照照常返回（仍显示运行中）。 */
-    private ScpBase stopping;
+    private Startable stopping;
     private ScpSummary last;
     private Log log = new Log();
     private Thread worker;
@@ -309,23 +325,23 @@ final class ScpApi implements AutoCloseable {
       }
       Path target = scope.tree(request.path());
       var next = new Log();
-      ScpBase service;
+      Startable service;
       switch (kind) {
         case "store" -> {
-          try {
-            Files.createDirectories(target);
-          } catch (IOException e) {
-            throw new KnifeException(ErrorCode.IO_ERROR, "无法创建接收目录 " + target, e);
-          }
-          if (!Files.isWritable(target)) {
-            throw new KnifeException(ErrorCode.IO_ERROR, "接收目录不可写 " + target);
-          }
+          prepareDirectory(target);
           CommitOptions commit = commitOptions(request.commit());
           service = new StorageScp(new StorageScpOptions(request.aet(), HOST, request.port(), target,
               Set.of(), Set.of(), Set.of(), null, commit), next::accept, reports, indexOrNull(), nodes);
         }
         case "mwl" -> service = new MwlScp(new MwlScpOptions(request.aet(), HOST, request.port(), target, Set.of(),
             !Boolean.FALSE.equals(request.mpps()), paths.data().resolve("mpps")), next::accept, reports);
+        case "hl7" -> {
+          var options = new Hl7ReceiverOptions(request.aet(), HOST, request.port(), target,
+              Hl7ReceiverOptions.AckMode.parse(request.ack() == null ? "aa" : request.ack()),
+              Duration.ofSeconds(request.ackDelay() == null ? 0 : request.ackDelay()));
+          prepareDirectory(target);
+          service = new Hl7Receiver(options, next::accept);
+        }
         default -> {
           if (!Files.isDirectory(target)) {
             throw new KnifeException(ErrorCode.FILE_NOT_FOUND, "影像目录 " + target)
@@ -390,7 +406,7 @@ final class ScpApi implements AutoCloseable {
       return worker != null && worker.isAlive();
     }
 
-    private synchronized void failed(ScpBase service, Log target, Throwable e) {
+    private synchronized void failed(Startable service, Log target, Throwable e) {
       LOG.warn("QR 服务启动失败：{}", describe(e), e instanceof RuntimeException ? null : e);
       target.fail(describe(e));
       if (active == service) {
@@ -400,7 +416,7 @@ final class ScpApi implements AutoCloseable {
 
     /** 停止服务；在锁外等待服务停下，同时到来的停止请求等前一个做完。 */
     Snapshot stop() {
-      ScpBase service;
+      Startable service;
       synchronized (this) {
         while (stopping != null) {
           try {
@@ -442,6 +458,17 @@ final class ScpApi implements AutoCloseable {
         closed = true;
       }
       stop();
+    }
+  }
+
+  private static void prepareDirectory(Path target) {
+    try {
+      Files.createDirectories(target);
+    } catch (IOException e) {
+      throw new KnifeException(ErrorCode.IO_ERROR, "无法创建接收目录 " + target, e);
+    }
+    if (!Files.isWritable(target)) {
+      throw new KnifeException(ErrorCode.IO_ERROR, "接收目录不可写 " + target);
     }
   }
 
