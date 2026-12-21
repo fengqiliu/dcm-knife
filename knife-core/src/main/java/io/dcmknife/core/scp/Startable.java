@@ -11,6 +11,11 @@ public interface Startable {
 
   ScpSummary summary();
 
+  /** 是否正在处理已收到的内容（例如延迟应答）；此时不计空闲时间。 */
+  default boolean busy() {
+    return false;
+  }
+
   /** 实际监听的端口；尚未监听时为 0。 */
   default int port() {
     return summary().port();

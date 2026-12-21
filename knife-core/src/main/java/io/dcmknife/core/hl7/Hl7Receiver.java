@@ -79,6 +79,11 @@ public final class Hl7Receiver implements Startable {
   }
 
   @Override
+  public boolean busy() {
+    return processing.get() > 0;
+  }
+
+  @Override
   public void start() {
     String address = options.bindHost() + ":" + options.port();
     try {

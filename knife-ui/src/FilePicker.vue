@@ -7,6 +7,7 @@ import { query, request, upload } from './api.js'
  */
 const props = defineProps({
   directoryOnly: Boolean,
+  filesOnly: Boolean, // 多选时只能选文件，目录仅用于浏览
   noUpload: Boolean, // 上传接口只接收 DICOM 文件，选其他文件的页面不显示
   initialDir: String,
   multiple: { type: Boolean, default: false },
@@ -116,7 +117,9 @@ async function drop(event) {
   const first = items[0]
   if (!first) return
   if (props.multiple) {
-    emit('update:modelValue', [...new Set([...props.modelValue, ...items.map(item => item.path)])])
+    const picked = props.filesOnly ? items.filter(item => !item.directory) : items
+    if (picked.length) emit('update:modelValue', [...new Set([...props.modelValue, ...picked.map(item => item.path)])])
+    else await browse(first.path)
     return
   }
   await browse(first.directory ? first.path : first.parent)
@@ -159,7 +162,7 @@ onMounted(async () => {
         <button v-if="!directoryOnly && !noUpload" type="button" :disabled="busy || !listing" @click="input.click()">上传 DICOM</button>
         <button v-if="!directoryOnly" type="button" :disabled="busy || !downloads.length" @click="download">下载已选（{{ downloads.length }}）</button>
         <button type="button" :disabled="!listing?.parent" @click="browse(listing.parent)">↑ 上一级</button>
-        <button v-if="multiple && listing" type="button" :disabled="chosen.has(listing.path)"
+        <button v-if="multiple && !filesOnly && listing" type="button" :disabled="chosen.has(listing.path)"
           @click="toggle(listing.path)">选中当前目录</button>
       </div>
     </div>
@@ -168,7 +171,7 @@ onMounted(async () => {
     <p v-if="listing?.truncated" class="feedback">只显示前 2000 项，请输入更具体的路径。</p>
     <ul v-if="listing" class="entries">
       <li v-for="entry in entries" :key="entry.path" class="pickable">
-        <input v-if="multiple" type="checkbox" :checked="chosen.has(entry.path)" :aria-label="'选择 ' + entry.name"
+        <input v-if="multiple && !(filesOnly && entry.directory)" type="checkbox" :checked="chosen.has(entry.path)" :aria-label="'选择 ' + entry.name"
           @change="toggle(entry.path)">
         <input v-else-if="!entry.directory" v-model="checked" type="checkbox" :value="entry.path"
           :aria-label="'下载选择 ' + entry.name">

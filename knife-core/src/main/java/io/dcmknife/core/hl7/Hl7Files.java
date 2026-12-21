@@ -27,6 +27,9 @@ public final class Hl7Files {
 
   /** 读取文件中的全部消息；不是 HL7 时报 {@code NOT_HL7}。 */
   public static List<byte[]> read(Path file) {
+    if (Files.isDirectory(file)) {
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, file + " 是目录，请指定 HL7 消息文件");
+    }
     if (!Files.isRegularFile(file)) {
       throw new KnifeException(ErrorCode.FILE_NOT_FOUND, file.toString());
     }

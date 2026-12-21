@@ -69,7 +69,10 @@ class Hl7FilesTest {
     Path good = Files.writeString(dir.resolve("a.hl7"), ORDER);
     assertThat(Hl7Files.read(good)).containsExactly(ORDER.getBytes(UTF_8));
     assertCode(ErrorCode.FILE_NOT_FOUND, () -> Hl7Files.read(dir.resolve("missing.hl7")));
-    assertCode(ErrorCode.FILE_NOT_FOUND, () -> Hl7Files.read(dir));
+    assertThatExceptionOfType(KnifeException.class).isThrownBy(() -> Hl7Files.read(dir)).satisfies(e -> {
+      assertThat(e.code()).isEqualTo(ErrorCode.INVALID_ARGUMENT);
+      assertThat(e.getMessage()).contains("目录");
+    });
     assertCode(ErrorCode.NOT_HL7, () -> Hl7Files.read(TestDicom.ct().write(dir.resolve("a.dcm"))));
     Path huge = dir.resolve("huge.hl7");
     try (var f = new RandomAccessFile(huge.toFile(), "rw")) {

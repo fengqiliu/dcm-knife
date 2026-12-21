@@ -98,7 +98,7 @@ onMounted(async () => {
       <a class="switch-page" href="#/scp">模拟接收消息 →</a>
     </div>
     <div class="workbench">
-      <div class="picker" :inert="busy"><FilePicker v-model="inputs" multiple no-upload /></div>
+      <div class="picker" :inert="busy"><FilePicker v-model="inputs" multiple files-only no-upload /></div>
       <div class="stack">
         <section class="sheet">
           <div class="panel-heading"><h2>发送设置</h2><span class="tag">MLLP 明文</span></div>
