@@ -25,12 +25,14 @@ public final class ScpRunner {
   /**
    * 包装事件接收方：{@code file_stored} 和 {@code association} 事件会更新退出条件的计数；本机发起的
    * {@code association}（{@code outbound: true}，如存储承诺回报）不计入。{@code commit_request}、
-   * {@code commit_report}、{@code mpps_received} 只刷新空闲计时。
+   * {@code commit_report}、{@code mpps_received} 只刷新空闲计时。HL7 接收端的 {@code hl7_received} 按文件计，
+   * {@code hl7_connection} 按关联计。
    */
   public static EventSink counting(ScpExitCondition cond, EventSink downstream) {
     return e -> {
       switch (e.event()) {
-        case "file_stored" -> cond.onFileStored();
+        case "file_stored", "hl7_received" -> cond.onFileStored();
+        case "hl7_connection" -> cond.onAssociationClosed();
         case "association" -> {
           if (!Boolean.TRUE.equals(e.data().get("outbound"))) {
             cond.onAssociationClosed();

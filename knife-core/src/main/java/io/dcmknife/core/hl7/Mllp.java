@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.time.Duration;
 
@@ -43,6 +44,7 @@ final class Mllp {
     private final byte[] buffer = new byte[8192];
     private int position;
     private int length;
+    private boolean started;
 
     Reader(Socket socket, int maxBytes) throws IOException {
       this.socket = socket;
@@ -59,6 +61,19 @@ final class Mllp {
      * @throws SocketTimeoutException 到时仍没有收完
      */
     byte[] read(Duration limit) throws IOException {
+      try {
+        return readFrame(limit);
+      } catch (SocketException e) {
+        // 连接被重置，与正常断开同样看待：要紧的是断在两条消息之间还是一条消息当中
+        if (started) {
+          throw new EOFException("消息没有发完，连接已断开");
+        }
+        return null;
+      }
+    }
+
+    private byte[] readFrame(Duration limit) throws IOException {
+      started = false;
       long deadline = limit == null ? 0 : System.nanoTime() + limit.toNanos();
       int skipped = 0;
       int b;
@@ -70,6 +85,7 @@ final class Mllp {
           throw new TooLargeException(maxBytes);
         }
       }
+      started = true;
       var message = new ByteArrayOutputStream();
       while ((b = next(limit != null, deadline)) != END_BLOCK) {
         if (b < 0) {
