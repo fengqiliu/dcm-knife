@@ -40,6 +40,10 @@ public class NetworkOptions {
   }
 
   public Timeouts timeouts() {
+    return timeouts(connectTimeoutSeconds, responseTimeoutSeconds);
+  }
+
+  static Timeouts timeouts(Integer connectTimeoutSeconds, Integer responseTimeoutSeconds) {
     Timeouts t = Timeouts.defaults();
     if (connectTimeoutSeconds != null) {
       t = t.withConnectMs(seconds("--connect-timeout", connectTimeoutSeconds));

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "scp store/mwl/qr 的 result：运行汇总；scp mwl --init-sample 为 {dataFile, created}；scp qr --reindex-only 为索引计数",
+  "description": "scp store/mwl/qr/hl7 的 result：运行汇总（scp hl7 的 associations 为连接数，filesStored 为保存的消息数）；scp mwl --init-sample 为 {dataFile, created}；scp qr --reindex-only 为索引计数",
   "oneOf": [
     {
       "$ref": "#/$defs/summary"

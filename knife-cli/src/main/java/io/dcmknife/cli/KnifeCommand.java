@@ -10,6 +10,7 @@ import io.dcmknife.cli.commands.EditCommand;
 import io.dcmknife.cli.commands.FindCommand;
 import io.dcmknife.cli.commands.GenCommand;
 import io.dcmknife.cli.commands.GetCommand;
+import io.dcmknife.cli.commands.Hl7Command;
 import io.dcmknife.cli.commands.McpCommand;
 import io.dcmknife.cli.commands.MoveCommand;
 import io.dcmknife.cli.commands.MppsCommand;
@@ -35,6 +36,7 @@ import picocli.CommandLine.Spec;
     subcommands = {VersionCommand.class, NodeCommand.class, DumpCommand.class,
         CharsetCommand.class, EditCommand.class, AnonCommand.class, GenCommand.class,
         TranscodeCommand.class, EchoCommand.class, ScpCommand.class, StoreCommand.class, CommitCommand.class, MppsCommand.class,
+        Hl7Command.class,
         FindCommand.class, MoveCommand.class, GetCommand.class,
         CapabilitiesCommand.class, SchemaCommand.class, UiCommand.class, McpCommand.class})
 public final class KnifeCommand implements Callable<Integer> {

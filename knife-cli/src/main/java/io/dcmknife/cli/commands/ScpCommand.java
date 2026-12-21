@@ -13,6 +13,8 @@ import io.dcmknife.core.diag.DiagnosisStore;
 import io.dcmknife.core.event.EventSink;
 import io.dcmknife.core.event.KnifeEvent;
 import io.dcmknife.core.event.StopSignal;
+import io.dcmknife.core.hl7.Hl7Receiver;
+import io.dcmknife.core.hl7.Hl7ReceiverOptions;
 import io.dcmknife.core.mwl.MwlScp;
 import io.dcmknife.core.mwl.MwlScpOptions;
 import io.dcmknife.core.mwl.WorklistSource;
@@ -53,9 +55,9 @@ import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.ParentCommand;
 
-@Command(name = "scp", description = "模拟服务端（Storage SCP 收图、MWL SCP 提供工作列表、QR SCP 提供查询和获取）",
+@Command(name = "scp", description = "模拟服务端（Storage SCP 收图、MWL SCP 提供工作列表、QR SCP 提供查询和获取，HL7 接收消息）",
     mixinStandardHelpOptions = true, subcommands = {ScpCommand.Store.class, ScpCommand.Mwl.class,
-        ScpCommand.Qr.class})
+        ScpCommand.Qr.class, ScpCommand.Hl7.class})
 public final class ScpCommand implements Callable<Integer> {
   static final String NAME = "scp";
   /** 停止时等待承诺回报在 --commit-delay 之外的上限（取 core 的默认值）。 */
@@ -69,7 +71,7 @@ public final class ScpCommand implements Callable<Integer> {
   @Override
   public Integer call() {
     return Runner.execute(context(), NAME, ctx -> {
-      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请选择 scp store、scp mwl 或 scp qr");
+      throw new KnifeException(ErrorCode.INVALID_ARGUMENT, "请选择 scp store、scp mwl、scp qr 或 scp hl7");
     }, null);
   }
 
@@ -79,10 +81,10 @@ public final class ScpCommand implements Callable<Integer> {
 
   /** 各服务端共用的自动退出选项。 */
   public static class ExitOptions {
-    @Option(names = "--max-files", paramLabel = "<N>", description = "收到 N 个文件后退出")
+    @Option(names = "--max-files", paramLabel = "<N>", description = "收到 N 个文件（scp hl7 为消息）后退出")
     Integer maxFiles;
 
-    @Option(names = "--max-associations", paramLabel = "<N>", description = "处理 N 个关联后退出")
+    @Option(names = "--max-associations", paramLabel = "<N>", description = "处理 N 个关联（scp hl7 为连接）后退出")
     Integer maxAssociations;
 
     @Option(names = "--idle-timeout", paramLabel = "<秒>", description = "空闲这么多秒后退出")
@@ -422,6 +424,52 @@ public final class ScpCommand implements Callable<Integer> {
         ScpSummary summary = runWithShutdownHook(List.of(scp), cond, sink, warnings, ctx.stop());
         return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
       }
+    }
+  }
+
+  @Command(name = "hl7", description = "HL7 接收端：模拟 RIS 或 PACS 的 HL7 v2 接口，保存收到的消息并应答",
+      mixinStandardHelpOptions = true)
+  public static final class Hl7 implements Callable<Integer> {
+    @ParentCommand ScpCommand parent;
+    @Mixin ExitOptions exit;
+
+    @Option(names = "--aet", paramLabel = "<名称>",
+        description = "本机应用名，来信没写接收应用时用于应答（默认取设置中的 localAet）")
+    String aet;
+
+    @Option(names = "--port", paramLabel = "<端口>", description = "监听端口（默认 2575；0 表示由系统分配）")
+    Integer port;
+
+    @Option(names = "--bind", paramLabel = "<地址>", defaultValue = "0.0.0.0", description = "监听地址（默认 0.0.0.0）")
+    String bind;
+
+    @Option(names = "--dir", paramLabel = "<目录>",
+        description = "消息的保存目录（默认 便携目录/data/hl7），内容含患者信息")
+    Path dir;
+
+    @Option(names = "--ack", paramLabel = "<方式>", defaultValue = "aa",
+        description = "应答方式：aa 接受（默认）、ae 处理出错、ar 拒收、none 不应答；各种方式都会保存消息")
+    String ack;
+
+    @Option(names = "--ack-delay", paramLabel = "<秒>", description = "保存后等待这么多秒再应答（默认 0，最多 300）")
+    Integer ackDelaySeconds;
+
+    @Override
+    public Integer call() {
+      return Runner.execute(parent.context(), NAME, this::run, ScpTextView::hl7Summary);
+    }
+
+    private CommandResult run(CommandContext ctx) {
+      var opts = new Hl7ReceiverOptions(aet == null ? new SettingsStore(ctx.paths()).load().localAet() : aet, bind,
+          port == null ? Hl7ReceiverOptions.DEFAULT_PORT : checkPort(port),
+          dir == null ? ctx.paths().data().resolve("hl7") : dir, Hl7ReceiverOptions.AckMode.parse(ack),
+          Duration.ofSeconds(ackDelaySeconds == null ? 0 : ackDelaySeconds));
+      ScpExitCondition cond = exit.condition();
+      List<KnifeWarning> warnings = new CopyOnWriteArrayList<>();
+      EventSink sink = ScpRunner.counting(cond,
+          withFirewallCheck(baseSink(ctx), warnings, FirewallAdvisor::checkIfWindows));
+      ScpSummary summary = runWithShutdownHook(List.of(new Hl7Receiver(opts, sink)), cond, sink, warnings, ctx.stop());
+      return CommandResult.success(NAME, summary).withWarnings(summary.warnings());
     }
   }
 

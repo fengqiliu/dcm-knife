@@ -1,0 +1,366 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "hl7 dump 的 result：{files, total, failed}；hl7 send 的 result：每条消息的发送结果。取自消息正文的内容都在带 hl7Path 的对象里，MCP 按它遮蔽",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "files",
+        "total",
+        "failed"
+      ],
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "path",
+                  "messages"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/message"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "path",
+                  "code",
+                  "message"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9_]*$"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "target",
+        "total",
+        "accepted",
+        "rejected",
+        "unknown",
+        "notSent",
+        "items"
+      ],
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "主机:端口"
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "accepted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rejected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "已发出但没有收到有效应答，对方可能已处理，不应直接重发"
+        },
+        "notSent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "message": {
+      "type": "object",
+      "required": [
+        "charset",
+        "findings",
+        "segments"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "MSH-9"
+        },
+        "controlId": {
+          "type": "string",
+          "description": "MSH-10"
+        },
+        "version": {
+          "type": "string",
+          "description": "MSH-12"
+        },
+        "charset": {
+          "$ref": "#/$defs/charset"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "messageZh"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]*$"
+              },
+              "messageZh": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "index",
+              "fields"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "段名；不是有效段的行为 ???"
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "同名段中的序号"
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "hl7Path",
+                    "value"
+                  ],
+                  "properties": {
+                    "hl7Path": {
+                      "type": "string",
+                      "description": "位置，如 PID-5"
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "中文名"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "charset": {
+      "type": "object",
+      "required": [
+        "verdict",
+        "used",
+        "fields",
+        "messageZh"
+      ],
+      "properties": {
+        "declared": {
+          "type": "string",
+          "description": "MSH-18"
+        },
+        "verdict": {
+          "enum": [
+            "OK",
+            "NO_NON_ASCII",
+            "UNDECLARED_NON_ASCII",
+            "MISMATCH_SUSPECTED"
+          ]
+        },
+        "suggested": {
+          "type": "string"
+        },
+        "used": {
+          "type": "string",
+          "description": "拆分和显示字段所用的编码"
+        },
+        "messageZh": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "hl7Path",
+              "rawHex",
+              "decodings",
+              "validIn"
+            ],
+            "properties": {
+              "hl7Path": {
+                "type": "string"
+              },
+              "rawHex": {
+                "type": "string"
+              },
+              "decodings": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "validIn": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "path",
+        "index",
+        "outcome",
+        "elapsedMs"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "在文件中的序号"
+        },
+        "type": {
+          "type": "string"
+        },
+        "controlId": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "ACCEPTED",
+            "REJECTED",
+            "UNKNOWN",
+            "NOT_SENT"
+          ]
+        },
+        "ack": {
+          "type": "object",
+          "required": [
+            "code",
+            "messageZh",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "enum": [
+                "AA",
+                "AE",
+                "AR",
+                "CA",
+                "CE",
+                "CR"
+              ]
+            },
+            "messageZh": {
+              "type": "string"
+            },
+            "message": {
+              "$ref": "#/$defs/message"
+            }
+          },
+          "additionalProperties": false
+        },
+        "error": {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "message": {
+              "type": "string"
+            },
+            "hint": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "elapsedMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

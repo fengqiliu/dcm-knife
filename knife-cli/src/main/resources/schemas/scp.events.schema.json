@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "scp store/mwl/qr --format jsonl 的事件行；最后一行是 event=result 的外层结果（由 envelope 校验）",
+  "description": "scp store/mwl/qr/hl7 --format jsonl 的事件行；最后一行是 event=result 的外层结果（由 envelope 校验）",
   "type": "object",
   "required": [
     "event",
@@ -633,6 +633,138 @@
         "responseStatus",
         "findings"
       ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "event",
+        "ts",
+        "remote",
+        "bytes",
+        "ackSent"
+      ],
+      "properties": {
+        "event": {
+          "const": "hl7_received"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "remote": {
+          "type": "string",
+          "description": "对方 IP:端口"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "description": "MSH-9 消息类型"
+        },
+        "controlId": {
+          "type": "string",
+          "description": "MSH-10 消息控制 ID"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "保存的文件；保存失败时没有"
+        },
+        "ackCode": {
+          "enum": [
+            "AA",
+            "AE",
+            "AR"
+          ],
+          "description": "应答代码；设为不应答时没有"
+        },
+        "ackSent": {
+          "type": "boolean",
+          "description": "应答是否已发出"
+        },
+        "charsetVerdict": {
+          "enum": [
+            "OK",
+            "NO_NON_ASCII",
+            "UNDECLARED_NON_ASCII",
+            "MISMATCH_SUSPECTED"
+          ]
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          },
+          "description": "消息结构问题的代码"
+        },
+        "error": {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "event",
+        "ts",
+        "remote",
+        "messages",
+        "durationMs"
+      ],
+      "properties": {
+        "event": {
+          "const": "hl7_connection"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "remote": {
+          "type": "string"
+        },
+        "messages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "error": {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
       "additionalProperties": false
     }
   ]
