@@ -113,6 +113,7 @@ class Hl7InspectorTest {
     assertThat(undeclared.charset().verdict()).isEqualTo(Verdict.UNDECLARED_NON_ASCII);
     assertThat(undeclared.charset().declared()).isNull();
     assertThat(undeclared.charset().suggested()).isEqualTo("GB18030");
+    assertThat(inspect("", "张三", UTF_8).charset().messageZh()).contains("UTF-8").doesNotContain("ISO_IR");
     assertThat(inspect("", "ZHANG^SAN", UTF_8).charset().verdict()).isEqualTo(Verdict.NO_NON_ASCII);
   }
 

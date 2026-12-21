@@ -46,6 +46,15 @@ public record Hl7Charset(String declared, Verdict verdict, String suggested, Str
     };
   }
 
+  /** 说明文字中的编码名：HL7 接口不使用 DICOM 的 ISO_IR 写法。 */
+  static String displayName(String code) {
+    return switch (code) {
+      case CharsetCandidates.UTF8 -> "UTF-8";
+      case CharsetCandidates.LATIN1 -> "Latin-1";
+      default -> code;
+    };
+  }
+
   /** 按内容判断编码；全是 ASCII 或没有候选能完整解码时返回 null。 */
   static String detect(byte[] raw) {
     if (!hasNonAscii(raw)) {

@@ -128,7 +128,7 @@ public final class Hl7Inspector {
 
   private static String describe(Verdict verdict, String declared, String suggested) {
     String advice = suggested == null ? "没有候选编码能完整解码，请对照各编码的解码结果人工判断"
-        : "内容更像 " + suggested;
+        : "内容更像 " + Hl7Charset.displayName(suggested);
     return switch (verdict) {
       case NO_NON_ASCII -> "消息全是 ASCII，不涉及编码问题";
       case OK -> "MSH-18 声明的 " + declared + " 与内容一致";

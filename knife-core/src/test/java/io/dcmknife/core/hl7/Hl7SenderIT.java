@@ -197,6 +197,8 @@ class Hl7SenderIT {
       assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(2));
       assertThat(outcomes(r)).containsExactly(Outcome.UNKNOWN, Outcome.NOT_SENT);
       assertError(r, ErrorCode.STOPPED);
+      // STOPPED 的默认提示是“重新运行”，对已发出的消息会造成重复登记
+      assertThat(r.error().orElseThrow().hint()).contains("不要直接重发").doesNotContain("重新运行");
     }
   }
 

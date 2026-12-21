@@ -34,6 +34,9 @@ public final class Hl7Sender {
   private static final String HINT = "核对对方 HL7 接口的 IP 和端口，并查看对方接口日志";
   private static final Set<String> PEER_ERRORS = Set.of(ErrorCode.PEER_CLOSED.name(),
       ErrorCode.CONNECTION_REFUSED.name(), ErrorCode.CONNECT_TIMEOUT.name());
+  /** 已发出后停止：{@code STOPPED} 的默认提示是重新运行，会造成重复登记。 */
+  private static final KnifeError STOPPED_WAITING = new KnifeError(ErrorCode.STOPPED.name(),
+      "已按要求停止，消息已发出但没有等到应答", "先在对方系统核对是否已收到，不要直接重发");
   /** 第一条之后等这么久，看对方是否属于每条应答后就断开的接口；不是时后面只做即时检查。 */
   private static final Duration FIRST_CLOSE_CHECK = Duration.ofMillis(100);
   private static final Duration CLOSE_CHECK = Duration.ofMillis(1);
@@ -106,16 +109,16 @@ public final class Hl7Sender {
       write(m.message());
       reply = reader.read(Duration.ofMillis(timeouts.responseMs()));
     } catch (SocketTimeoutException e) {
-      return item(m, parsed, Outcome.UNKNOWN, null, stop.stopped() ? ErrorCode.STOPPED.toError(null)
+      return item(m, parsed, Outcome.UNKNOWN, null, stop.stopped() ? STOPPED_WAITING
           : ErrorCode.HL7_ACK_TIMEOUT.toError(null), elapsed(start));
     } catch (Mllp.TooLargeException e) {
       return item(m, parsed, Outcome.UNKNOWN, null, ErrorCode.HL7_INVALID_ACK.toError(e.getMessage()),
           elapsed(start));
     } catch (IOException e) {
-      return item(m, parsed, Outcome.UNKNOWN, null, failure(e), elapsed(start));
+      return item(m, parsed, Outcome.UNKNOWN, null, stop.stopped() ? STOPPED_WAITING : failure(e), elapsed(start));
     }
     if (reply == null) {
-      return item(m, parsed, Outcome.UNKNOWN, null, stop.stopped() ? ErrorCode.STOPPED.toError(null)
+      return item(m, parsed, Outcome.UNKNOWN, null, stop.stopped() ? STOPPED_WAITING
           : withHint(ErrorCode.PEER_CLOSED.toError("没有应答就断开，处理结果未知")), elapsed(start));
     }
     return answered(m, parsed, reply, elapsed(start));

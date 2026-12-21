@@ -14,6 +14,7 @@ import ScpPanel from './ScpPanel.vue'
       <ScpPanel kind="store" title="Storage · 模拟 PACS 收图" />
       <ScpPanel kind="mwl" title="MWL · 模拟 RIS 工作列表" />
       <ScpPanel kind="qr" title="QR · 模拟 PACS 查询和获取" />
+      <ScpPanel kind="hl7" title="HL7 · 模拟接收消息" />
     </div>
   </main>
 </template>

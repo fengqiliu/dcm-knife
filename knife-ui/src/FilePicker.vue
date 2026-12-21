@@ -7,6 +7,7 @@ import { query, request, upload } from './api.js'
  */
 const props = defineProps({
   directoryOnly: Boolean,
+  noUpload: Boolean, // 上传接口只接收 DICOM 文件，选其他文件的页面不显示
   initialDir: String,
   multiple: { type: Boolean, default: false },
   modelValue: { type: Array, default: () => [] },
@@ -155,7 +156,7 @@ onMounted(async () => {
       <div class="picker-actions">
         <button v-if="directoryOnly" type="button" :disabled="!listing" @click="emit('choose', listing.path)">使用当前目录</button>
         <input v-if="!directoryOnly" ref="input" type="file" multiple hidden @change="receive">
-        <button v-if="!directoryOnly" type="button" :disabled="busy || !listing" @click="input.click()">上传 DICOM</button>
+        <button v-if="!directoryOnly && !noUpload" type="button" :disabled="busy || !listing" @click="input.click()">上传 DICOM</button>
         <button v-if="!directoryOnly" type="button" :disabled="busy || !downloads.length" @click="download">下载已选（{{ downloads.length }}）</button>
         <button type="button" :disabled="!listing?.parent" @click="browse(listing.parent)">↑ 上一级</button>
         <button v-if="multiple && listing" type="button" :disabled="chosen.has(listing.path)"

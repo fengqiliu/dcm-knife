@@ -7,8 +7,9 @@ const props = defineProps({ kind: String, title: String })
 const storage = props.kind === 'store'
 const qr = props.kind === 'qr'
 const mwl = props.kind === 'mwl'
+const hl7 = props.kind === 'hl7'
 const base = '/api/scp/' + props.kind
-const defaults = { store: ['MYPACS', 11112], mwl: ['MYRIS', 11113], qr: ['MYQR', 11114] }[props.kind]
+const defaults = { store: ['MYPACS', 11112], mwl: ['MYRIS', 11113], qr: ['MYQR', 11114], hl7: ['MYHIS', 2575] }[props.kind]
 const form = reactive({ aet: defaults[0], port: defaults[1], path: '' })
 // 存储承诺（Storage）与 MPPS（MWL）的设置，含义同 scp store --commit-* 和 scp mwl --no-mpps
 const commit = reactive({
@@ -16,6 +17,8 @@ const commit = reactive({
   delaySeconds: 0
 })
 const mpps = ref(true)
+// HL7 接收端的应答方式，含义同 scp hl7 --ack 和 --ack-delay
+const answer = reactive({ ack: 'aa', ackDelay: 0 })
 const state = ref(null)
 const busy = ref(false)
 const problem = ref(null)
@@ -25,7 +28,8 @@ const filesOnly = ref(false)
 const labels = {
   scp_started: '已启动', scp_stopped: '已停止', association: '关联', file_stored: '已接收', store_failed: '接收失败',
   mwl_query: '查询', qr_query: '查询', qr_retrieve: '获取', index_progress: '索引完成', error: '错误',
-  commit_request: '承诺请求', commit_report: '承诺回报', mpps_received: 'MPPS'
+  commit_request: '承诺请求', commit_report: '承诺回报', mpps_received: 'MPPS',
+  hl7_received: '消息', hl7_connection: '连接结束'
 }
 const replyModes = { same: '原关联', new: '新开关联' }
 // 承诺记录：每个请求一行，按 Transaction UID 合并请求与回报（事件从新到旧）
@@ -70,6 +74,7 @@ function startBody() {
       }
     }
   }
+  if (hl7) return { ...form, ack: answer.ack, ackDelay: answer.ackDelay || 0 }
   return mwl ? { ...form, mpps: mpps.value } : form
 }
 const index = computed(() => state.value?.index)
@@ -88,6 +93,7 @@ const events = computed(() => {
 })
 const hint = storage ? '同一路径下的重复实例会替换旧文件，请使用独立测试目录。'
   : qr ? '启动时增量索引该目录（data/index.db）；Storage 收到的文件会立即可查。C-MOVE 目标须在节点管理中登记，生产节点会被拒绝。'
+  : hl7 ? '消息含患者信息，请使用独立目录并按要求保管。各种应答方式都会保存消息。'
   : '可用 dcmknife scp mwl --init-sample 生成示例。文件修改后，下次查询自动加载。'
 const visible = computed(() => events.value.slice(page.value * 10, page.value * 10 + 10))
 let timer
@@ -140,9 +146,9 @@ onBeforeUnmount(() => {
     </div>
     <form v-if="state" class="form-grid" @submit.prevent="update(state.running ? 'stop' : 'start')">
       <fieldset :disabled="busy || state.running || offline">
-        <label>AE Title<input v-model.trim="form.aet" maxlength="16" required></label>
+        <label>{{ hl7 ? '本机应用名（来信没写接收应用时用于应答）' : 'AE Title' }}<input v-model.trim="form.aet" maxlength="16" required></label>
         <label>监听端口<input v-model.number="form.port" type="number" min="0" max="65535" required></label>
-        <label>{{ storage ? '接收目录' : qr ? '影像目录（建立索引，默认与 Storage 接收目录相同）' : '工作列表文件（JSON / CSV）' }}
+        <label>{{ storage ? '接收目录' : hl7 ? '保存目录' : qr ? '影像目录（建立索引，默认与 Storage 接收目录相同）' : '工作列表文件（JSON / CSV）' }}
           <input v-model="form.path" required placeholder="服务端绝对路径">
         </label>
         <label v-if="storage" class="check"><input v-model="commit.enabled" type="checkbox"> 存储承诺（Storage Commitment）</label>
@@ -165,6 +171,15 @@ onBeforeUnmount(() => {
           <label>故障模拟的失败原因<input v-model.trim="commit.failReason" placeholder="0x0110"></label>
         </details>
         <label v-if="mwl" class="check"><input v-model="mpps" type="checkbox"> 接收 MPPS（保存到 data/mpps）</label>
+        <label v-if="hl7">应答方式
+          <select v-model="answer.ack">
+            <option value="aa">AA：接受</option>
+            <option value="ae">AE：处理出错</option>
+            <option value="ar">AR：拒收</option>
+            <option value="none">不应答</option>
+          </select>
+        </label>
+        <label v-if="hl7">应答前等待（秒）<input v-model.number="answer.ackDelay" type="number" min="0" max="300"></label>
       </fieldset>
       <small v-if="storage && commit.enabled" class="muted">设备收到成功的存储承诺后可能删除本地影像，测试时请确认设备的自动删除设置。</small>
       <small class="muted">{{ hint }}</small>
@@ -186,8 +201,9 @@ onBeforeUnmount(() => {
       </p>
     </div>
     <div v-if="state?.summary" class="panel-body">
-      <strong>{{ state.summary.aet }}@127.0.0.1:{{ state.summary.port }}</strong>
-      <p>关联 {{ state.summary.associations }} 次
+      <strong>{{ hl7 ? '' : state.summary.aet + '@' }}127.0.0.1:{{ state.summary.port }}</strong>
+      <p v-if="hl7">连接 {{ state.summary.associations }} 次 · 消息 {{ state.summary.filesStored }} 条 · 失败 {{ state.summary.failures }} 个</p>
+      <p v-else>关联 {{ state.summary.associations }} 次
         <span v-if="storage"> · 接收 {{ state.summary.filesStored }} 个 · 失败 {{ state.summary.failures }} 个</span>
       </p>
       <p v-if="state.summary.commitRequests != null">存储承诺请求 {{ state.summary.commitRequests }} 个 · 回报失败

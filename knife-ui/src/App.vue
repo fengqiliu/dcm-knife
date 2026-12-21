@@ -4,6 +4,7 @@ import { request, setSession } from './api.js'
 import NodesPage from './NodesPage.vue'
 import FilesPage from './FilesPage.vue'
 import SendPage from './SendPage.vue'
+import Hl7Page from './Hl7Page.vue'
 import QueryPage from './QueryPage.vue'
 import BatchPage from './BatchPage.vue'
 import ScpPage from './ScpPage.vue'
@@ -70,6 +71,7 @@ const pages = [
   { hash: '#/send', title: '发送', component: SendPage },
   { hash: '#/commit', title: '存储承诺', component: SendPage, props: { mode: 'commit' } },
   { hash: '#/mpps', title: 'MPPS', component: SendPage, props: { mode: 'mpps' } },
+  { hash: '#/hl7', title: 'HL7', component: Hl7Page },
   { hash: '#/query', title: '查询与获取', component: QueryPage },
   { hash: '#/batch', title: '批处理', component: BatchPage },
   { hash: '#/scp', title: '模拟服务', component: ScpPage },
