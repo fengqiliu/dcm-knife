@@ -22,7 +22,7 @@ Use UTF-8, two-space indentation, and the existing brace style. Use lower-case p
 
 ## Testing
 
-Use JUnit 5 and AssertJ. Name unit tests `*Test` for Surefire and integration tests `*IT` for Failsafe. Generate synthetic DICOM data with `TestDicom` and reuse loopback peers for network tests. Cover changed behavior and update schema assertions when the CLI contract changes. The default suite excludes scale and DCMTK interoperability tests. Enable them with `-Pscale` or `-Pinterop` during `verify`. Set `DCMTK_BIN` for interoperability tests and `DCMTK_WLM_DIR` for the worklist fixture case.
+Use JUnit 5 and AssertJ. Name unit tests `*Test` for Surefire and integration tests `*IT` for Failsafe. Generate synthetic DICOM data with `TestDicom` and HL7 messages with `TestHl7`, and reuse loopback peers for network tests. Cover changed behavior and update schema assertions when the CLI contract changes. The default suite excludes scale and DCMTK interoperability tests. Enable them with `-Pscale` or `-Pinterop` during `verify`. Set `DCMTK_BIN` for interoperability tests and `DCMTK_WLM_DIR` for the worklist fixture case.
 
 GitHub Actions runs `.github/workflows/ci.yml` on every push and pull request: `verify` on Ubuntu, Windows, and macOS, one `-Pdist` build of all four ZIPs (kept for seven days as the `zips` artifact), and the smoke scripts on each ZIP's own platform. `.github/workflows/nightly.yml` runs the DCMTK interoperability and scale suites every night and on manual dispatch.
 

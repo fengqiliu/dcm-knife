@@ -184,12 +184,33 @@ def exercise(pkg, scale):
                 check(identifiers.get('SOPInstanceUID') == [uid], operation + ' returned different UID')
                 log(stage=operation, completed=res['completed'], uid=uid)
     mcp(pkg, files[0])
+    hl7(pkg)
     if scale:
         check(first < 1800000 and second * 5 < first and elapsed < 2000, 'scale targets not met')
     if os.name == 'posix':
         import resource
         log(maxChildRssKiB=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
     log(status='PASS', count=count)
+
+
+def hl7(pkg):
+    """One GB18030 order declared as UTF-8: diagnosed by dump, sent unchanged, saved byte for byte and accepted."""
+    order = ('MSH|^~\\&|HIS|H1|RIS|R1|20260101120000||ORM^O01|SMOKE1|P|2.4||||||UNICODE UTF-8\r'
+             'PID|1||SMOKE||测试患者||19800101|M\rORC|NW|O1\rOBR|1|O1||CT001^CHEST CT\r').encode('gb18030')
+    source = pkg.home / 'order.hl7'
+    source.write_bytes(order)
+    message = pkg.run('hl7', 'dump', source)['result']['files'][0]['messages'][0]
+    check(message['charset']['verdict'] == 'MISMATCH_SUSPECTED' and message['charset']['suggested'] == 'GB18030',
+          message['charset'])
+    fields = {f['hl7Path']: f['value'] for s in message['segments'] for f in s['fields']}
+    check(fields.get('PID-5') == '测试患者', 'HL7 patient name was not decoded')
+    received = pkg.home / 'hl7-received'
+    with pkg.serve('hl7', 'SMOKE', received, 1) as peer:
+        sent = pkg.run('hl7', 'send', peer.split('@')[1], source)['result']
+        check(sent['accepted'] == 1 and sent['items'][0]['ack']['code'] == 'AA', sent)
+    saved = list(received.glob('*.hl7'))
+    check(len(saved) == 1 and saved[0].read_bytes() == order, ('HL7 message was changed', saved))
+    log(stage='hl7', accepted=sent['accepted'], file=saved[0].name)
 
 
 def mcp(pkg, sample):
