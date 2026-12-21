@@ -25,11 +25,28 @@ public final class ProductionGuard {
   }
 
   public static void check(Node target, List<Node> nodes, String confirmProduction) {
-    var match = productionNode(target, nodes);
-    if (match.isEmpty()) return;
-    Node production = match.get();
-    String reason = target.production() ? "" : "目标地址 " + target.host().strip() + ":" + target.port()
-        + " 与生产节点 " + production.name() + " 相同，按生产节点处理；";
+    productionNode(target, nodes).ifPresent(production -> confirm(production, target.production() ? ""
+        : "目标地址 " + target.host().strip() + ":" + target.port() + " 与生产节点 " + production.name()
+            + " 相同，按生产节点处理；", confirmProduction));
+  }
+
+  /**
+   * HL7 发送使用的匹配规则：只比较主机。同一台 RIS 或 PACS 的 HL7 端口与 DICOM 端口不同，按端口比较拦不住。
+   * 主机相同的生产节点有多个时，优先取端口也相同的。
+   */
+  public static Optional<Node> productionHost(Node target, List<Node> nodes) {
+    return productionNode(target, nodes).or(() -> nodes.stream().filter(Node::production)
+        .filter(n -> hostKey(n.host()).equals(hostKey(target.host()))).findFirst());
+  }
+
+  /** 按 {@link #productionHost} 的规则要求确认。 */
+  public static void checkHost(Node target, List<Node> nodes, String confirmProduction) {
+    productionHost(target, nodes).ifPresent(production -> confirm(production, target.production() ? ""
+        : "目标主机 " + target.host().strip() + " 与生产节点 " + production.name() + " 相同，按生产节点处理；",
+        confirmProduction));
+  }
+
+  private static void confirm(Node production, String reason, String confirmProduction) {
     String confirmation = "--confirm-production " + production.name();
     if (confirmProduction == null) {
       throw new KnifeException(ErrorCode.CONFIRMATION_REQUIRED, reason + "请提供 " + confirmation);
