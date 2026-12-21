@@ -57,8 +57,8 @@ class CommandToolsTest {
     var caps = CliHarness.run("capabilities", "--format", "json").stdoutJson();
     List<String> expected = new ArrayList<>();
     caps.at("/result/commands").forEach(c -> leaves(c, "", expected));
-    expected.removeAll(List.of("ui", "mcp", "scp_store", "scp_mwl", "scp_qr"));
-    for (String type : List.of("store", "mwl", "qr")) {
+    expected.removeAll(List.of("ui", "mcp", "scp_store", "scp_mwl", "scp_qr", "scp_hl7"));
+    for (String type : List.of("store", "mwl", "qr", "hl7")) {
       for (String action : List.of("start", "status", "stop")) {
         expected.add("scp_" + type + "_" + action);
       }
@@ -197,7 +197,7 @@ class CommandToolsTest {
 
   @Test
   void onlyScpStatusAndStopRunOutsideTheSerialExecutor() {
-    for (String type : List.of("store", "mwl", "qr")) {
+    for (String type : List.of("store", "mwl", "qr", "hl7")) {
       assertThat(tools.concurrent("scp_" + type + "_status")).isTrue();
       assertThat(tools.concurrent("scp_" + type + "_stop")).isTrue();
       assertThat(tools.concurrent("scp_" + type + "_start")).isFalse();

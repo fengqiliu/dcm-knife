@@ -50,7 +50,7 @@ class CapabilitiesCommandTest {
     ContractAssertions.assertValid("capabilities", j);
     assertThat(names(j.at("/result/commands")))
         .contains("version", "node", "dump", "charset", "edit", "anon", "gen", "transcode", "echo", "find", "store", "move", "get",
-            "commit", "mpps", "scp", "capabilities", "schema");
+            "commit", "mpps", "hl7", "scp", "capabilities", "schema");
     assertThat(codes(j.at("/result/errorCodes")))
         .containsExactlyInAnyOrderElementsOf(Arrays.stream(ErrorCode.values()).map(Enum::name).toList());
     assertThat(codes(j.at("/result/warningCodes")))
@@ -71,7 +71,8 @@ class CapabilitiesCommandTest {
   void commandsDescribeSubcommandsOptionsAndFormats() {
     var j = CliHarness.run("capabilities", "--format", "json").stdoutJson();
     var scp = command(j, "scp");
-    assertThat(names(scp.path("subcommands"))).containsExactlyInAnyOrder("store", "mwl", "qr");
+    assertThat(names(scp.path("subcommands"))).containsExactlyInAnyOrder("store", "mwl", "qr", "hl7");
+    assertThat(names(command(j, "hl7").path("subcommands"))).containsExactlyInAnyOrder("dump", "send");
     assertThat(names(command(j, "node").path("subcommands"))).containsExactlyInAnyOrder("add", "list", "rm");
 
     var move = command(j, "move");

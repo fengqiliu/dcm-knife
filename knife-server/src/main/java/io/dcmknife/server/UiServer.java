@@ -89,6 +89,7 @@ public final class UiServer implements AutoCloseable {
       QueryApi.register(cfg, nodes, settings, reports, tasks, scope, paths.data().resolve("retrieved"));
       files.register(cfg);
       taskApi.register(cfg);
+      new Hl7Api(nodes, tasks, scope).register(cfg);
       scps.register(cfg);
       cfg.routes.get("/api/activity", ctx -> {
         var running = new ArrayList<>(scps.running());
@@ -119,7 +120,7 @@ public final class UiServer implements AutoCloseable {
       case CONFIRMATION_REQUIRED, PRODUCTION_CONFIRMATION_MISMATCH, JOB_BUSY -> 409;
       case NODE_EXISTS, PORT_IN_USE -> 409;
       case INVALID_ARGUMENT -> 400;
-      case NOT_DICOM, NO_PIXEL_DATA, PREVIEW_UNSUPPORTED, SKIPPED_DICOMDIR, CODEC_UNAVAILABLE -> 422;
+      case NOT_DICOM, NO_PIXEL_DATA, PREVIEW_UNSUPPORTED, SKIPPED_DICOMDIR, CODEC_UNAVAILABLE, NOT_HL7 -> 422;
       default -> 500;
     };
   }

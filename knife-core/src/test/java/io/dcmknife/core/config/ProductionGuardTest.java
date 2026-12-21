@@ -100,4 +100,30 @@ class ProductionGuardTest {
   void differentPortIsNotProduction() {
     ProductionGuard.check(new Node(null, "PACS", "10.0.0.5", 105, false, null, null), NODES, null);
   }
+
+  /** 同一台主机的 HL7 端口与 DICOM 端口不同，HL7 发送只比较主机。 */
+  @Test
+  void hostCheckIgnoresPort() {
+    var target = new Node(null, "HL7", "10.0.0.5", 2575, false, null, null);
+    assertThatExceptionOfType(KnifeException.class)
+        .isThrownBy(() -> ProductionGuard.checkHost(target, NODES, null))
+        .satisfies(e -> {
+          assertThat(e.code()).isEqualTo(ErrorCode.CONFIRMATION_REQUIRED);
+          assertThat(e.getMessage()).endsWith("--confirm-production prod");
+        });
+    assertThatExceptionOfType(KnifeException.class)
+        .isThrownBy(() -> ProductionGuard.checkHost(target, NODES, "test")).extracting(KnifeException::code)
+        .isEqualTo(ErrorCode.PRODUCTION_CONFIRMATION_MISMATCH);
+    ProductionGuard.checkHost(target, NODES, "prod");
+    ProductionGuard.check(target, NODES, null); // DICOM 命令的规则不变
+    ProductionGuard.checkHost(new Node(null, "HL7", "10.0.0.9", 2575, false, null, null), NODES, null);
+  }
+
+  @Test
+  void hostCheckPrefersTheNodeWithTheSamePort() {
+    var hl7 = new Node("his", "HIS", "10.0.0.5", 2575, true, null, null);
+    var target = new Node(null, "HL7", "10.0.0.5", 2575, false, null, null);
+    assertThat(ProductionGuard.productionHost(target, List.of(PROD, hl7))).contains(hl7);
+    assertThat(ProductionGuard.productionHost(PROD, List.of(hl7, PROD))).contains(PROD);
+  }
 }

@@ -10,11 +10,12 @@ dcm-knife 是面向 RIS/PACS 实施工程师的 DICOM 调试工具。可通过�
 - **看文件**：完整 tag 树（含私有 tag、序列嵌套）、传输语法、文件元信息、字符集诊断与修复，首帧缩略图（含无损 JPEG、JPEG-LS、JPEG 2000、JPEG XL）。
 - **改文件**：单个/批量修改 tag、脱敏，按内置或文件模板生成分层测试数据（`gen`），无损压缩为 JPEG XL 并逐帧核对像素（`transcode`）。
 - **网络调试**：C-ECHO、C-FIND（Patient/Study/Series/Image 与 Modality Worklist）、C-STORE（批量、可续传）、C-MOVE、C-GET、存储承诺（`commit`）和 MPPS 上报（`mpps`）。
+- **HL7 v2**：按段和字段查看消息并诊断中文编码（`hl7 dump`），用 MLLP 发送并解释应答（`hl7 send`），模拟接收端（`scp hl7`，可模拟拒收和不应答）。
 - **模拟服务端**：Storage SCP（含存储承诺回报和故障模拟）、MWL SCP（JSON/CSV 驱动，接收 MPPS 并与工作列表对照）、Query/Retrieve SCP（基于本地目录的 SQLite 索引）。
 - **协商诊断**：每次关联输出可读的诊断报告，附中文原因和排查建议。
 - **DICOM TLS**：节点加 `--tls`（或命令临时加 `--tls`）即可连接 TLS 端口；信任 JDK 根证书和 `config/tls/ca/` 中的医院 CA，支持客户端证书，诊断列出对方证书。
 - **自动化**：`--format json` 输出单个结果，`--format jsonl` 逐行输出事件和最终结果。用 `capabilities` 查看命令、参数与错误码，用 `schema commit` 查看存储承诺结果格式。
-- **防误操作**：向生产节点发送、请求存储承诺或上报 MPPS 需要单独确认。修改默认写入新目录，原地覆盖自动保留 `.bak`。
+- **防误操作**：向生产节点发送、请求存储承诺、上报 MPPS，或向生产主机发送 HL7 消息需要单独确认。修改默认写入新目录，原地覆盖自动保留 `.bak`。
 
 ## 支持的平台
 
@@ -90,6 +91,21 @@ dcmknife mpps TESTRIS@127.0.0.1:11113 test-mpps --format json
 
 预期 `result.create.hex` 和 `result.set.hex` 均为 `0x0000`。所选文件须属于同一检查；`--status discontinued` 上报中止，`--status in-progress` 只发 N-CREATE。终端一的 `mpps_received` 事件给出模拟端的检查结果，合成影像不在示例工作列表中，会提示未排程。Web 界面从顶部导航进入“MPPS”。
 
+### 在本机验证 HL7 收发
+
+终端一启动模拟接收端；终端二查看并发送一个 HL7 消息文件（以 `MSH` 段开头）。
+
+```sh
+dcmknife scp hl7 --bind 127.0.0.1 --port 2575
+```
+
+```sh
+dcmknife hl7 dump order.hl7
+dcmknife hl7 send 127.0.0.1:2575 order.hl7
+```
+
+预期显示“接受 1”，消息原样保存在 `data/hl7/`。加 `--ack ae`、`--ack ar` 或 `--ack none` 可模拟对方出错、拒收或不应答。`hl7 dump` 会对照 MSH-18 与实际内容，指出中文乱码的原因。没有收到有效应答时结果为“未知”，请先在对方系统核对，不要直接重发。HL7 以明文传输，不支持 TLS。
+
 ### 测试 PACS 是否支持 JPEG XL
 
 ```sh
@@ -109,11 +125,11 @@ dcmknife echo pacs
 dcmknife find pacs --level STUDY -k PatientID=12345 --format json
 ```
 
-对生产节点执行 `store`、`move`、`commit` 或 `mpps` 时，每次都要提供 `--confirm-production <生产节点名>`。使用同地址的临时节点或别名也要核对生产节点名。
+对生产节点执行 `store`、`move`、`commit` 或 `mpps` 时，每次都要提供 `--confirm-production <生产节点名>`。使用同地址的临时节点或别名也要核对生产节点名。`hl7 send` 只比较主机，发往生产主机的任何端口都要确认。
 
 ### MCP 与数据目录
 
-`dcmknife mcp --root <测试目录>` 通过标准输入输出提供 MCP 服务。默认遮蔽患者姓名、ID 等身份字段，文件访问限于指定目录及工作目录下的 `data/`。向生产节点发送、请求承诺或上报 MPPS 需要人工确认。
+`dcmknife mcp --root <测试目录>` 通过标准输入输出提供 MCP 服务。默认遮蔽患者姓名、ID 等身份字段，文件访问限于指定目录及工作目录下的 `data/`。HL7 消息只返回消息头中的路由字段，正文全部遮蔽。向生产节点发送、请求承诺、上报 MPPS 或发送 HL7 消息需要人工确认。
 
 在 Windows 上向 Claude Code 添加工具时，将下面的路径替换为实际解压目录和测试目录。更多选项及 Claude Desktop 配置见[现场使用说明](knife-dist/docs/现场使用说明.md)第 5.1 节。
 
@@ -166,7 +182,7 @@ python -B knife-dist/scripts/installer-smoke.py <dcmknife-setup exe>    # 会短
 
 | 模块 | 内容 |
 |---|---|
-| `knife-core` | 基于 dcm4che 的 DICOM 文件、网络和配置服务 |
+| `knife-core` | 基于 dcm4che 的 DICOM 文件、网络和配置服务，以及 HL7 v2 收发 |
 | `knife-server` | 界面使用的 HTTP API |
 | `knife-cli` | picocli 命令、文本与结构化输出、JSON Schema |
 | `knife-ui` | Vue 3 + Vite 界面 |

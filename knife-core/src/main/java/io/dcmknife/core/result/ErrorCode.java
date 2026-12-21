@@ -58,7 +58,12 @@ public enum ErrorCode {
   PIXEL_FORMAT_UNSUPPORTED(1, "不支持无损压缩这种像素格式", "目前支持 8 或 16 位的灰度图和 RGB 彩色图"),
   PIXEL_VERIFY_FAILED(1, "压缩后还原的像素与原图不一致，没有写出文件", "请保留原始文件，并把该文件的像素参数反馈给开发者"),
   SOURCE_SYNTAX_UNSUPPORTED(1, "无法解码源文件的传输语法", "请先用其他工具解压为未压缩格式，再重新运行"),
-  TRANSCODE_FAILED(1, "无法压缩或核对该文件", "检查磁盘空间和文件是否完整；都正常时，可能是编解码库不支持该图像的尺寸或格式");
+  TRANSCODE_FAILED(1, "无法压缩或核对该文件", "检查磁盘空间和文件是否完整；都正常时，可能是编解码库不支持该图像的尺寸或格式"),
+  NOT_HL7(1, "不是 HL7 v2 消息", "确认文件以 MSH 段开头；暂不支持 XML 格式的 HL7"),
+  HL7_ACK_TIMEOUT(1, "消息已发出，但没有收到应答，对方是否处理未知",
+      "先在对方系统核对是否已收到，不要直接重发；可用 --response-timeout 加大超时"),
+  HL7_INVALID_ACK(1, "对方的应答无效，处理结果未知", "核对对方接口的应答格式，并在对方系统确认消息是否已处理"),
+  HL7_REJECTED(1, "对方拒绝了消息", "查看应答中的 MSA、ERR 段和对方接口日志");
 
   private final int exitCode;
   private final String message;

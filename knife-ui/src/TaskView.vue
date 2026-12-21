@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { request } from './api.js'
 import DiagnosisReport from './DiagnosisReport.vue'
 import CommitResult from './CommitResult.vue'
+import Hl7Result from './Hl7Result.vue'
 import MppsResult from './MppsResult.vue'
 import ReceivedFiles from './ReceivedFiles.vue'
 import RetrieveProgress from './RetrieveProgress.vue'
@@ -16,6 +17,8 @@ const emit = defineEmits(['resume', 'finished', 'select'])
 
 const STATES = { RUNNING: '运行中', SUCCEEDED: '已完成', FAILED: '失败', STOPPED: '已停止' }
 const RESULTS = { SUCCESS: '成功', WARNING: '警告', FAILED: '失败', NOT_SENT: '未发送', SKIPPED: '跳过' }
+// 这几种任务有自己的结果组件，不显示通用的进度和汇总
+const OWN_RESULT = ['commit', 'mpps', 'hl7']
 const task = ref(null)
 const problem = ref('')
 const stopping = ref(false)
@@ -86,10 +89,11 @@ onBeforeUnmount(() => {
     <div v-if="task" class="panel-body">
       <CommitResult v-if="task.kind === 'commit'" :task="task" />
       <MppsResult v-else-if="task.kind === 'mpps'" :task="task" />
+      <Hl7Result v-else-if="task.kind === 'hl7'" :task="task" />
       <div v-else class="progress" role="progressbar" :aria-valuenow="percent ?? undefined" aria-valuemin="0" aria-valuemax="100">
         <i :style="{ width: (percent ?? (running ? 30 : 100)) + '%' }" :class="{ indeterminate: percent === null && running }"></i>
       </div>
-      <p v-if="!['commit', 'mpps'].includes(task.kind)" class="counts">
+      <p v-if="!OWN_RESULT.includes(task.kind)" class="counts">
         已处理 <strong>{{ task.done }}</strong><template v-if="task.total"> / {{ task.total }}</template>
         <span v-if="task.failed" class="bad">失败 {{ task.failed }}</span>
         <span v-if="percent !== null">{{ percent }}%</span>
@@ -97,8 +101,8 @@ onBeforeUnmount(() => {
       <RetrieveProgress v-if="task.transfer" :key="task.id" :task="task" @select="id => emit('select', id)" />
       <button v-if="running" class="danger" type="button" :disabled="stopping || task.transfer?.stopRequested" @click="stop">{{ task.transfer ? '取消当前获取并停止批次' : task.kind === 'commit' ? '停止等待' : task.kind === 'mpps' ? '停止上报' : '停止' }}</button>
 
-      <p v-if="task.error && !(['commit', 'mpps'].includes(task.kind) && task.state === 'STOPPED')" class="feedback failure" role="alert">{{ task.error.message }}<small v-if="task.error.hint">{{ task.error.hint }}</small></p>
-      <div v-if="summary && !['commit', 'mpps'].includes(task.kind)" class="result">
+      <p v-if="task.error && !(OWN_RESULT.includes(task.kind) && task.state === 'STOPPED') && !(task.kind === 'hl7' && task.result)" class="feedback failure" role="alert">{{ task.error.message }}<small v-if="task.error.hint">{{ task.error.hint }}</small></p>
+      <div v-if="summary && !OWN_RESULT.includes(task.kind)" class="result">
         <template v-if="['move', 'get'].includes(task.kind)">
           <details v-for="item in summary" :key="item.row" open>
             <summary>第 {{ item.row + 1 }} 条 · {{ item.state === 'CANCELLED' ? '已取消' : STATES[item.state] }} · {{ (item.elapsedMs / 1000).toFixed(1) }} 秒 · {{ item.response.finalStatus?.hex || '无最终响应' }} {{ item.response.finalStatus?.messageZh }}</summary>
@@ -153,7 +157,7 @@ onBeforeUnmount(() => {
           </tbody>
         </table>
       </details>
-      <details v-if="!['commit', 'mpps'].includes(task.kind) && task.associations.length">
+      <details v-if="!OWN_RESULT.includes(task.kind) && task.associations.length">
         <summary>关联诊断（最近 {{ task.associations.length }} 份）</summary>
         <ul class="contexts">
           <li v-for="a in task.associations" :key="a.id">

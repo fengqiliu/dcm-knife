@@ -25,6 +25,13 @@ public final class ScpTextView {
     }
   }
 
+  public static void hl7Summary(CommandResult r, PrintStream out) {
+    if (r.result() instanceof ScpSummary s) {
+      out.println("已停止（原因：" + s.exitReason() + "，" + reason(s.exitReason()) + "）：连接 " + s.associations()
+          + " 个，收到消息 " + s.filesStored() + " 条，失败 " + s.failures() + " 个，运行 " + s.durationMs() / 1000 + " 秒");
+    }
+  }
+
   /** text 模式下把事件逐行打印出来。 */
   public static EventSink eventPrinter(PrintStream out, PrintStream err) {
     return e -> {
@@ -59,6 +66,10 @@ public final class ScpTextView {
             + (Boolean.TRUE.equals(d.get("duplicate")) ? "（重复，已覆盖）" : "");
         case "store_failed" -> "拒收 " + d.get("sopInstanceUid") + "：状态 " + d.get("status") + " "
             + d.get("messageZh");
+        case "hl7_received" -> hl7(d);
+        case "hl7_connection" -> d.get("error") != null
+            ? "连接 " + d.get("remote") + " 出错：" + message(d.get("error"))
+            : Integer.valueOf(0).equals(d.get("messages")) ? "连接 " + d.get("remote") + " 已断开，没有收到消息" : null;
         case "association" -> Boolean.TRUE.equals(d.get("outbound"))
             ? outbound((AssociationReport) d.get("report"))
             : association((AssociationReport) d.get("report"));
@@ -85,6 +96,20 @@ public final class ScpTextView {
       Object elapsedMs) {
     return "索引完成：扫描 " + scanned + " 个文件，新增 " + indexed + "，未变 " + unchanged + "，删除 " + removed
         + "，无法识别 " + failed + "，用时 " + ((Number) elapsedMs).longValue() / 1000 + " 秒";
+  }
+
+  private static String hl7(Map<String, Object> d) {
+    return "收到 " + Hl7TextView.plain((String) d.get("type")) + "  控制 ID "
+        + Hl7TextView.plain((String) d.get("controlId")) + "  来自 " + d.get("remote") + "，"
+        + (Boolean.TRUE.equals(d.get("ackSent")) ? "应答 " + d.get("ackCode") : "未应答")
+        + (d.get("path") == null ? "" : " → " + d.get("path"))
+        + (d.get("error") == null ? "" : "。" + message(d.get("error")))
+        + ("MISMATCH_SUSPECTED".equals(d.get("charsetVerdict")) ? "。编码声明与内容不符"
+            : "UNDECLARED_NON_ASCII".equals(d.get("charsetVerdict")) ? "。没有声明编码" : "");
+  }
+
+  private static Object message(Object error) {
+    return error instanceof Map<?, ?> m ? m.get("message") : error;
   }
 
   private static String commitReport(Map<String, Object> d) {

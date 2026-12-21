@@ -4,18 +4,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.dcmknife.core.config.Node;
+import io.dcmknife.core.hl7.Hl7Receiver;
+import io.dcmknife.core.hl7.Hl7ReceiverOptions;
 import io.dcmknife.core.mwl.MwlScp;
 import io.dcmknife.core.mwl.MwlScpOptions;
 import io.dcmknife.core.mwl.WorklistSource;
 import io.dcmknife.core.scp.StorageScp;
 import io.dcmknife.core.scp.StorageScpOptions;
 import io.dcmknife.testing.TestDicom;
+import io.dcmknife.testing.TestHl7;
 import io.dcmknife.testing.TestRetrieveScp;
 import io.dcmknife.testing.TestScp;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +65,7 @@ class AllCommandsContractTest {
   private static StorageScp rejecting;
   private static TestRetrieveScp pacs;
   private static StorageScp moveDest;
+  private static Hl7Receiver hl7;
   private static Path dicomDir;
 
   @BeforeAll
@@ -85,6 +90,10 @@ class AllCommandsContractTest {
     TestDicom.writeRawText(t.resolve("gb/张三.dcm"), "ISO_IR 100", Tag.PatientName, VR.PN,
         "张三".getBytes(Charset.forName("GB18030")));
     Files.writeString(t.resolve("readme.txt"), "hi");
+    Files.writeString(t.resolve("order.hl7"), TestHl7.order("C1", "UNICODE UTF-8", "张三"));
+    hl7 = new Hl7Receiver(new Hl7ReceiverOptions("RIS", "127.0.0.1", 0, t.resolve("hl7"), Hl7ReceiverOptions.AckMode.AA,
+        Duration.ZERO), e -> { });
+    hl7.start();
 
     List<Path> pacsFiles = List.of(
         TestDicom.ct().patient("张三", "P1").study("1.2.3.4").write(t.resolve("pacs/f0.dcm")),
@@ -109,6 +118,9 @@ class AllCommandsContractTest {
     }
     if (mwl != null) {
       mwl.stop();
+    }
+    if (hl7 != null) {
+      hl7.stop();
     }
     if (pacs != null) {
       pacs.close();
@@ -227,6 +239,17 @@ class AllCommandsContractTest {
         a("mpps", "ECHOSCP@127.0.0.1:" + echo.port(), archived, "--format", "json"), null, 1));
     l.add(new Invocation("mpps bad status", "mpps",
         a("mpps", "MWLSCP@127.0.0.1:" + mwl.port(), archived, "--status", "done", "--format", "json"), null, 2));
+
+    String order = t.resolve("order.hl7").toString();
+    l.add(new Invocation("hl7 dump ok", "hl7", a("hl7", "dump", order, "--format", "json"), null, 0));
+    l.add(new Invocation("hl7 dump not hl7", "hl7",
+        a("hl7", "dump", t.resolve("readme.txt").toString(), "--format", "json"), null, 1));
+    l.add(new Invocation("hl7 send ok", "hl7",
+        a("hl7", "send", "127.0.0.1:" + hl7.port(), order, "--format", "json"), null, 0));
+    l.add(new Invocation("hl7 send refused", "hl7",
+        a("hl7", "send", "127.0.0.1:" + closed, order, "--format", "json"), null, 1));
+    l.add(new Invocation("scp hl7 jsonl", "scp", a("scp", "hl7", "--port", "0", "--bind", "127.0.0.1",
+        "--duration", "1", "--dir", out("scp-hl7"), "--format", "jsonl"), "scp", 0));
 
     l.add(new Invocation("find mwl ok", "find", a("find", mwlNode, "--level", "MWL", "--format", "json"), null, 0));
     l.add(new Invocation("find unsupported sop class", "find",
