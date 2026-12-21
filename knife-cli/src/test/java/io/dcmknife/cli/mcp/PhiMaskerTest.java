@@ -11,9 +11,12 @@ import io.dcmknife.cli.output.Json;
 import io.dcmknife.core.mpps.MppsService;
 import io.dcmknife.core.mpps.WorklistLink;
 import io.dcmknife.testing.TestDicom;
+import io.dcmknife.testing.TestHl7;
+import io.dcmknife.testing.TestMllpPeer;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HexFormat;
@@ -204,5 +207,55 @@ class PhiMaskerTest {
     assertThat(envelope.at("/result/storedFiles/0").asText()).isEqualTo("/data/retrieved/***/1.2/1.2.3/1.2.3.4.dcm");
     assertThat(envelope.at("/result/outputDir").asText()).isEqualTo("/data/retrieved");
     assertThat(PhiMasker.mask(envelope)).as("已遮蔽的路径再次处理不算改动").isFalse();
+  }
+
+  private static JsonNode hl7Field(JsonNode message, String path) {
+    for (JsonNode segment : message.path("segments")) {
+      for (JsonNode f : segment.path("fields")) {
+        if (f.path("hl7Path").asText().equals(path)) {
+          return f;
+        }
+      }
+    }
+    throw new AssertionError("没有字段 " + path + "：" + message);
+  }
+
+  /** HL7 消息正文全部遮蔽，只留 MSH 中用于路由的字段；折行的正文也不能从段名漏出去。 */
+  @Test
+  void hl7ContentIsMaskedExceptRoutingHeaders() throws Exception {
+    Files.createDirectories(home.resolve("data"));
+    Path file = Files.write(home.resolve("data/a.hl7"),
+        (TestHl7.order("C1", "UNICODE UTF-8", "张三") + "北京市某路\r").getBytes(TestHl7.GB18030));
+    String args = "{\"paths\":[\"" + CommandToolsTest.json(file) + "\"]}";
+    ToolResult r = call(tools(false), "hl7_dump", args);
+    String text = r.structured().toString();
+    assertThat(text).doesNotContain("张", TestHl7.PATIENT_ID, "19800101", "CHEST", "1.2.3.4", "北京",
+        HexFormat.ofDelimiter(" ").withUpperCase().formatHex(GB_NAME));
+    JsonNode message = r.structured().at("/result/files/0/messages/0");
+    assertThat(hl7Field(message, "MSH-9").path("value").asText()).isEqualTo("ORM^O01");
+    assertThat(hl7Field(message, "MSH-3").path("value").asText()).isEqualTo("HIS");
+    assertThat(hl7Field(message, "PID-5").path("value").asText()).isEqualTo("***");
+    assertThat(hl7Field(message, "PID-5").path("name").asText()).isEqualTo("患者姓名");
+    assertThat(message.at("/charset/suggested").asText()).isEqualTo("GB18030");
+    assertCharsetFieldMasked(message.at("/charset/fields/0"));
+    assertThat(r.meta().path("dcmknife/masked").asBoolean()).isTrue();
+    ContractAssertions.assertValid("hl7", r.structured());
+
+    assertThat(call(tools(true), "hl7_dump", args).structured().toString()).contains("张三", TestHl7.PATIENT_ID);
+  }
+
+  @Test
+  void hl7SendMasksAckText() throws Exception {
+    Files.createDirectories(home.resolve("data"));
+    Path file = Files.writeString(home.resolve("data/a.hl7"), TestHl7.order("C1", "UNICODE UTF-8", "张三"));
+    try (var peer = TestMllpPeer.start((n, message, socket) -> TestMllpPeer.send(socket,
+        TestMllpPeer.ack("AE", "C1|patient 张三 P1001 not found") + "ERR|PID^1^5^张三\r"))) {
+      ToolResult r = call(tools(false), "hl7_send", "{\"target\":\"127.0.0.1:" + peer.port()
+          + "\",\"paths\":[\"" + CommandToolsTest.json(file) + "\"]}");
+      assertThat(r.structured().at("/result/items/0/ack/code").asText()).isEqualTo("AE");
+      assertThat(r.structured().at("/error/code").asText()).isEqualTo("HL7_REJECTED");
+      assertThat(r.structured().toString()).doesNotContain("张", TestHl7.PATIENT_ID, "not found");
+      ContractAssertions.assertValid("hl7", r.structured());
+    }
   }
 }

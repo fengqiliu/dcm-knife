@@ -10,6 +10,8 @@ import io.dcmknife.core.event.StopSignal;
 import io.dcmknife.core.scp.StorageScp;
 import io.dcmknife.core.scp.StorageScpOptions;
 import io.dcmknife.testing.TestDicom;
+import io.dcmknife.testing.TestHl7;
+import io.dcmknife.testing.TestMllpPeer;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
@@ -426,5 +428,37 @@ class GuardsTest {
   @Test
   void confirmationIsNotAToolArgument() throws Exception {
     assertInvalid(call("store", "{\"node\":\"X@127.0.0.1:104\",\"confirm_production\":\"prod\"}"));
+  }
+
+  @Test
+  void hl7FilesMustBeInsideTheRoots() throws Exception {
+    Path file = Files.writeString(outside.resolve("a.hl7"), TestHl7.order("C1", "", "A"));
+    var denied = call("hl7_dump", "{\"paths\":[\"" + j(file) + "\"]}");
+    assertInvalid(denied);
+    assertThat(denied.structured().at("/error/message").asText()).contains("不在允许的目录中");
+    try (var peer = TestMllpPeer.acking("AA")) {
+      assertInvalid(call("hl7_send", "{\"target\":\"127.0.0.1:" + peer.port() + "\",\"paths\":[\"" + j(file)
+          + "\"]}"));
+      assertThat(peer.connections()).isZero();
+    }
+  }
+
+  /** 生产节点登记的是 DICOM 端口，HL7 端口不同，仍须由人确认。 */
+  @Test
+  void hl7ToProductionHostNeedsHumanConfirmation() throws Exception {
+    Files.createDirectories(home.resolve("data"));
+    Path file = Files.writeString(home.resolve("data/a.hl7"), TestHl7.order("C1", "", "A"));
+    assertThat(cli.run("node", "add", "prod", "RIS@127.0.0.1:104", "--production").exitCode()).isZero();
+    try (var peer = TestMllpPeer.acking("AA")) {
+      var args = M.readTree("{\"target\":\"127.0.0.1:" + peer.port() + "\",\"paths\":[\"" + j(file) + "\"]}");
+      assertThat(tools.call("hl7_send", args, ctx()).structured().at("/error/code").asText())
+          .isEqualTo("CONFIRMATION_REQUIRED");
+      assertThat(peer.connections()).isZero();
+      var human = new Answering("{\"action\":\"accept\",\"content\":{\"confirm\":true}}");
+      var sent = tools.call("hl7_send", args, new CallContext(new StopSignal(), CallContext.Progress.NONE, human));
+      assertThat(sent.isError()).as(sent.structured().toString()).isFalse();
+      assertThat(human.messages.getFirst()).contains("prod", "hl7 send");
+      assertThat(peer.received()).hasSize(1);
+    }
   }
 }

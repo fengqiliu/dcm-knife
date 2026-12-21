@@ -37,8 +37,8 @@ import picocli.CommandLine.Model.PositionalParamSpec;
  * 命令行参数，追加 {@code --format json --home <home>}，在进程内执行 {@link Main#run}。
  */
 public class CommandTools implements McpTools {
-  /** 不作为工具提供的命令（命令路径用下划线连接）。scp 的三个服务由后台服务工具提供。 */
-  static final Set<String> EXCLUDED = Set.of("ui", "mcp", "scp_store", "scp_mwl", "scp_qr");
+  /** 不作为工具提供的命令（命令路径用下划线连接）。scp 的各个服务由后台服务工具提供。 */
+  static final Set<String> EXCLUDED = Set.of("ui", "mcp", "scp_store", "scp_mwl", "scp_qr", "scp_hl7");
 
   /** 不暴露给工具的选项（去掉前导 - 后的名字）。 */
   static final Set<String> HIDDEN_OPTIONS =
@@ -49,6 +49,8 @@ public class CommandTools implements McpTools {
       "<节点>", "node",
       "<节点名>", "name",
       "<文件或目录>", "paths",
+      "<文件>", "paths",
+      "<节点名|主机:端口>", "target",
       "<AE@主机:端口>", "address",
       "<命令> [<子命令>]", "command");
 
@@ -129,7 +131,7 @@ public class CommandTools implements McpTools {
   /** 后台服务的 status 和 stop 只访问后台服务表，不必排在前台命令之后。 */
   @Override
   public boolean concurrent(String name) {
-    return !specs.containsKey(name) && name.matches("scp_(store|mwl|qr)_(status|stop)");
+    return !specs.containsKey(name) && name.matches("scp_(store|mwl|qr|hl7)_(status|stop)");
   }
 
   /** 停止全部后台服务。 */

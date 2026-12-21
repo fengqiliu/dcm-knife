@@ -26,6 +26,8 @@ import org.dcm4che3.data.VR;
  *       {@code ***}，数组和嵌套对象逐项替换。
  *   <li>字符集诊断字段（含 {@code rawHex}、{@code decodings}）：被遮蔽的字段只保留结论（{@code validIn} 等），
  *       {@code rawHex} 换成 {@code ***（N 字节）}，各候选解码文本换成 {@code ***}。字段仍在，结果仍符合 schema。
+ *   <li>HL7 消息的内容（含 {@code hl7Path} 的对象）：除 MSH 中用于路由和识别消息的字段外，{@code value} 换成
+ *       {@code ***}，编码诊断的 {@code rawHex}、{@code decodings} 按字符集诊断字段的方式处理。
  *   <li>收到的影像路径（{@code file_stored} 事件的 {@code path}、get 结果的 {@code storedFiles}）：收图目录按
  *       {@code <根>/<患者ID>/<检查UID>/<序列UID>/<实例UID>.dcm} 存放，患者 ID 这一级目录名替换为 {@code ***}。
  * </ul>
@@ -41,6 +43,9 @@ final class PhiMasker {
 
   /** 清单中的关键字（小写），以及字典中全部 VR 为 PN 的关键字。 */
   private static final Set<String> KEYWORDS = keywords();
+  /** 不遮蔽的 HL7 字段：发送和接收方、消息时间、类型、控制 ID、处理 ID、版本、字符集，以及两个分隔符定义。 */
+  private static final Set<String> HL7_VISIBLE = Set.of("MSH-1", "MSH-2", "MSH-3", "MSH-4", "MSH-5", "MSH-6",
+      "MSH-7", "MSH-9", "MSH-10", "MSH-11", "MSH-12", "MSH-18");
   /** 内容全部遮蔽的序列。 */
   private static final String WHOLE_SEQUENCE = "otherpatientidssequence";
 
@@ -94,6 +99,14 @@ final class PhiMasker {
         changed |= replace(obj, "values");
         if (WHOLE_SEQUENCE.equals(obj.path("keyword").asText().toLowerCase(Locale.ROOT))) {
           changed |= maskElementValues(obj.path("items"));
+        }
+      }
+      if (obj.path("hl7Path").isTextual() && !HL7_VISIBLE.contains(obj.path("hl7Path").asText())) {
+        if (obj.has("value")) {
+          changed |= replace(obj, "value");
+        }
+        if (obj.has("rawHex")) {
+          changed |= maskCharsetField(obj);
         }
       }
       if (obj.has("rawHex") && obj.path("decodings").isObject() && sensitive(obj)) {

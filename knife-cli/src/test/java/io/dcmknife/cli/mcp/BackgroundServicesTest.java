@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dcmknife.cli.CliHarness;
 import io.dcmknife.cli.ContractAssertions;
 import io.dcmknife.testing.TestDicom;
+import io.dcmknife.testing.TestHl7;
 import io.dcmknife.testing.TestSender;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -77,7 +78,7 @@ class BackgroundServicesTest {
   void listsThreeToolsPerService() {
     Map<String, JsonNode> byName = tools.list().stream()
         .collect(Collectors.toMap(t -> t.path("name").asText(), t -> t));
-    for (String type : List.of("store", "mwl", "qr")) {
+    for (String type : List.of("store", "mwl", "qr", "hl7")) {
       for (String action : List.of("start", "status", "stop")) {
         assertThat(byName).containsKey("scp_" + type + "_" + action);
       }
@@ -214,5 +215,31 @@ class BackgroundServicesTest {
     tools.close();
     assertThat(call("scp_store_status", "{}").structured().path("running").asBoolean()).isFalse();
     assertThat(call("scp_mwl_status", "{}").structured().path("running").asBoolean()).isFalse();
+  }
+
+  @Test
+  void hl7ReceiverRunsInTheBackground() throws Exception {
+    ToolResult started = call("scp_hl7_start", "{\"port\":\"0\",\"bind\":\"127.0.0.1\"}");
+    assertThat(started.isError()).as(started.structured().toString()).isFalse();
+    assertMatchesOutputSchema("scp_hl7_start", started);
+    int port = started.structured().path("port").asInt();
+    Path file = java.nio.file.Files.writeString(outside.resolve("a.hl7"),
+        TestHl7.order("C1", "UNICODE UTF-8", "张三"));
+    assertThat(io.dcmknife.cli.CliHarness.run("hl7", "send", "127.0.0.1:" + port, file.toString()).exitCode())
+        .isZero();
+    JsonNode status = awaitEvents("scp_hl7_status", "hl7_received", 1);
+    assertThat(status.toString()).contains("ORM^O01").doesNotContain("张三", TestHl7.PATIENT_ID);
+    assertThat(tools.concurrent("scp_hl7_status")).isTrue();
+    ToolResult stopped = call("scp_hl7_stop", "{}");
+    assertThat(stopped.structured().at("/result/filesStored").asInt()).isEqualTo(1);
+    ContractAssertions.assertValid("scp", stopped.structured());
+  }
+
+  @Test
+  void hl7DirectoryOutsideRootIsRejected() throws Exception {
+    ToolResult r = call("scp_hl7_start", "{\"port\":\"0\",\"bind\":\"127.0.0.1\",\"dir\":\""
+        + CommandToolsTest.json(outside.resolve("hl7")) + "\"}");
+    assertThat(r.isError()).isTrue();
+    assertThat(outside.resolve("hl7")).doesNotExist();
   }
 }

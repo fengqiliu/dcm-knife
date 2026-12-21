@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * 把模拟服务端（scp store、mwl、qr）作为后台任务：{@code scp_<类型>_start|status|stop}。start 在后台线程中以
+ * 把模拟服务端（scp store、mwl、qr、hl7）作为后台任务：{@code scp_<类型>_start|status|stop}。start 在后台线程中以
  * {@code --format jsonl} 运行对应命令，事件进入内存缓冲（最近 200 条）；每种类型同一时间只允许一个实例。
  */
 final class BackgroundServices {
@@ -42,7 +42,7 @@ final class BackgroundServices {
     return STOP_WAIT_SECONDS + Math.max(0, extra);
   }
   private static final long START_WAIT_SECONDS = 10;
-  private static final List<String> TYPES = List.of("store", "mwl", "qr");
+  private static final List<String> TYPES = List.of("store", "mwl", "qr", "hl7");
 
   private final CommandTools tools;
   private final Map<String, ToolSpec> specs = new LinkedHashMap<>();
